@@ -1159,8 +1159,13 @@ button:active,
 }
 
 .chooser-service {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 1 1 150px;
   min-height: 48px;
+  text-align: center;
+  text-decoration: none;
 }
 
 .chooser-status {

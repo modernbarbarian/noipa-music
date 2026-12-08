@@ -127,7 +127,6 @@ const T = {
     chooserCopy: 'Копировать',
     chooserCopied: 'Ссылка скопирована',
     chooserCopyFailed: 'Не удалось скопировать — выделите ссылку и скопируйте вручную',
-    chooserPopupBlocked: 'Браузер заблокировал вкладку. Откройте сайт вручную: {u}',
     chooserOpen: 'Открыть {s}',
     chooserNote: 'Ссылка копируется в буфер обмена. Вставьте её на выбранном сайте и нажмите «Скачать» — файл сохранится на устройство.',
     adding: 'Добавляем {i} из {n}',
@@ -193,7 +192,6 @@ const T = {
     chooserCopy: 'Copy',
     chooserCopied: 'Link copied',
     chooserCopyFailed: 'Could not copy — select the link and copy it manually',
-    chooserPopupBlocked: 'The browser blocked the tab. Open the site manually: {u}',
     chooserOpen: 'Open {s}',
     chooserNote: 'The link is copied to the clipboard. Paste it on the selected site and press "Download" — the file will be saved to your device.',
     adding: 'Adding {i} of {n}',
@@ -1664,23 +1662,24 @@ function setChooserStatus(message, kind = '') {
   chooserStatus.textContent = message || '';
 }
 
-async function chooseDownloadService(serviceId) {
+async function chooseDownloadService(serviceId, event) {
   const service = DOWNLOAD_SERVICES[serviceId];
-  if (!service) return;
+  if (!service) {
+    event?.preventDefault();
+    return;
+  }
   const link = chooserCurrentLink || chooserLink.value.trim();
   if (!link) {
+    event?.preventDefault();
     setChooserStatus(IS_RU ? 'Не удалось определить ссылку на песню' : 'Could not determine the song link', 'error');
     return;
   }
 
-  // Start both actions inside the click gesture: clipboard first, then the tab.
-  // Awaiting the clipboard before opening the tab would let popup blockers reject it.
+  // The service is a native target="_blank" link, so the browser opens it as a
+  // normal user-initiated navigation. Start the clipboard write before that
+  // navigation and await it afterwards; a native link is not treated as a
+  // scripted popup, which avoids popup blockers (especially iOS Safari).
   const copyPromise = copyTextToClipboard(link);
-  let tab = null;
-  try {
-    tab = window.open(service.url, '_blank');
-    if (tab) tab.opener = null;
-  } catch (error) { console.warn(error); }
   const copied = await copyPromise;
 
   if (copied) {
@@ -1688,10 +1687,6 @@ async function chooseDownloadService(serviceId) {
     showToast(t('chooserCopied'));
   } else {
     setChooserStatus(t('chooserCopyFailed'), 'error');
-  }
-
-  if (!tab) {
-    setChooserStatus(t('chooserPopupBlocked', { u: service.url }), 'error');
   }
 }
 
@@ -2408,7 +2403,7 @@ function bindEvents() {
     setChooserStatus(copied ? t('chooserCopied') : t('chooserCopyFailed'), copied ? 'success' : 'error');
   });
   chooserServices.forEach((button) => {
-    button.addEventListener('click', () => chooseDownloadService(button.dataset.service));
+    button.addEventListener('click', (event) => chooseDownloadService(button.dataset.service, event));
   });
   chooserLink.addEventListener('click', () => chooserLink.select());
   downloadChooser.addEventListener('keydown', (event) => {
