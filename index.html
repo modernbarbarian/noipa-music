@@ -18,6 +18,7 @@
   <link rel="icon" href="./icons/icon-192.png">
 
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./plugins/video-to-mp3/plugin.css">
 </head>
 <body>
   <header class="topbar">
@@ -26,11 +27,33 @@
         <h1>Медиатека</h1>
         <p class="stats" id="stats">Пока пусто</p>
       </div>
-      <button class="add-btn" id="addBtn" type="button" aria-label="Добавить музыку">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-        </svg>
-      </button>
+      <div class="topbar-actions">
+        <button class="add-btn" id="addBtn" type="button" aria-label="Добавить музыку">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="add-btn vmp-btn" id="vmpBtn" type="button" aria-label="Видео в MP3" title="Видео в MP3">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="5" width="13" height="14" rx="2.5"></rect>
+            <path d="M6 9h4.5M6 12h3"></path>
+            <path d="M19 7v8.2a2.2 2.2 0 1 1-1.8-2.16"></path>
+            <path d="M19 7l2-1"></path>
+          </svg>
+        </button>
+        <button class="add-btn" id="youtubeBtn" type="button" aria-label="Поиск YouTube Music" title="Поиск YouTube Music">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="6" width="18" height="12" rx="3"></rect>
+            <path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none"></path>
+          </svg>
+        </button>
+        <button class="zaycev-btn" id="zaycevBtn" type="button" aria-label="Поиск Zaycev">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M20 20l-3.5-3.5"></path>
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="search-wrap" id="searchWrap" hidden>
@@ -70,6 +93,10 @@
 
     <ul class="list" id="list" aria-label="Песни"></ul>
 
+    <div class="clear-wrap" id="clearWrap" hidden>
+      <button class="link-btn" id="clearBtn" type="button">Очистить медиатеку</button>
+    </div>
+
     <p class="no-results" id="noResults" hidden>Ничего не найдено</p>
   </main>
 
@@ -92,6 +119,13 @@
       <button class="mini-btn" id="nextBtn" type="button" aria-label="Следующая песня">
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="currentColor">
           <path d="M17 5.5a1 1 0 0 0-2 0v5L6.9 5.6A1 1 0 0 0 5.4 6v12a1 1 0 0 0 1.5.9L15 14v4.5a1 1 0 0 0 2 0z"/>
+        </svg>
+      </button>
+      <button class="mini-btn" id="playerActionBtn" type="button" aria-label="Скачать" title="Скачать" hidden>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12"/>
+          <path d="m7 10 5 5 5-5"/>
+          <path d="M5 21h14"/>
         </svg>
       </button>
     </div>
@@ -186,10 +220,140 @@
     <span id="progressText">Добавляем…</span>
   </div>
 
+  <section class="zaycev-sheet chooser-sheet" id="downloadChooser" hidden role="dialog" aria-modal="true" aria-labelledby="chooserTitle">
+    <div class="zaycev-sheet-header">
+      <h2 id="chooserTitle">Куда скачать?</h2>
+      <button class="zaycev-close" id="chooserClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <p class="chooser-subtitle" id="chooserSubtitle"></p>
+
+    <div class="chooser-link-wrap">
+      <input class="chooser-link" id="chooserLink" type="text" readonly aria-label="Ссылка на песню">
+      <button class="primary-btn chooser-copy" id="chooserCopy" type="button">Копировать</button>
+    </div>
+
+    <div class="chooser-actions">
+      <button class="primary-btn chooser-service" type="button" data-service="ytdlp">ytdlp.online</button>
+      <button class="primary-btn chooser-service" type="button" data-service="cobalt">cobalt.tools</button>
+    </div>
+
+    <p class="chooser-status" id="chooserStatus" hidden></p>
+    <p class="chooser-note">Ссылка копируется в буфер обмена. Вставьте её на выбранном сайте и нажмите «Скачать» — файл сохранится на устройство.</p>
+  </section>
+
+  <section class="zaycev-sheet" id="youtubeSheet" hidden aria-label="Поиск на YouTube Music">
+    <div class="zaycev-sheet-header">
+      <h2>YouTube Music</h2>
+      <button class="zaycev-close" id="youtubeClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="zaycev-search">
+      <input id="youtubeInput" type="search" placeholder="Песня, трек или исполнитель" autocomplete="off" spellcheck="false">
+      <button class="primary-btn" id="youtubeGo" type="button">Найти</button>
+    </div>
+
+    <div class="zaycev-state" id="youtubeState" hidden></div>
+
+    <ul class="zaycev-list" id="youtubeList"></ul>
+  </section>
+
+  <section class="zaycev-sheet" id="zaycevSheet" hidden aria-label="Поиск на Zaycev">
+    <div class="zaycev-sheet-header">
+      <h2>Поиск Zaycev</h2>
+      <button class="zaycev-close" id="zaycevClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="zaycev-search">
+      <input id="zaycevInput" type="search" placeholder="Песня или исполнитель" autocomplete="off" spellcheck="false">
+      <button class="primary-btn" id="zaycevGo" type="button">Найти</button>
+    </div>
+
+    <div class="zaycev-state" id="zaycevState" hidden></div>
+
+    <ul class="zaycev-list" id="zaycevList"></ul>
+  </section>
+
+  <section class="zaycev-sheet vmp-sheet" id="vmpSheet" hidden role="dialog" aria-modal="true" aria-labelledby="vmpTitle">
+    <div class="zaycev-sheet-header vmp-header">
+      <div>
+        <h2 id="vmpTitle">Видео → MP3</h2>
+        <p class="vmp-subtitle">Локально, без загрузки в интернет</p>
+      </div>
+      <button class="zaycev-close" id="vmpClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="vmp-body">
+      <input id="vmpFileInput" type="file" hidden
+             accept="video/*,.mkv,.avi,.mpg,.mpeg,.ts,.m2ts,.wmv,.flv,.asf,.ogv,.3gp,.3g2">
+      <div class="vmp-drop" id="vmpDrop">
+        <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M5 20h14"></path>
+        </svg>
+        <strong>Выберите видеофайл</strong>
+        <span>MP4, MOV, MKV, WebM, AVI, MPEG, TS, 3GP и другие</span>
+        <span class="vmp-hint">Можно перетащить файл. До 300 МБ, обработка на устройстве.</span>
+        <button class="primary-btn" id="vmpPick" type="button">Выбрать видео</button>
+      </div>
+
+      <div class="vmp-file" id="vmpFilePanel" hidden>
+        <div class="vmp-file-name" id="vmpFileName"></div>
+        <div class="vmp-file-meta" id="vmpFileMeta"></div>
+      </div>
+
+      <div class="vmp-quality">
+        <label for="vmpBitrate">Качество MP3</label>
+        <select id="vmpBitrate">
+          <option value="128">128 кбит/с — меньше размер</option>
+          <option value="192" selected>192 кбит/с — оптимально</option>
+          <option value="320">320 кбит/с — максимум</option>
+        </select>
+      </div>
+
+      <div class="vmp-actions">
+        <button class="primary-btn" id="vmpConvert" type="button" disabled>Извлечь MP3</button>
+        <button class="vmp-cancel" id="vmpCancel" type="button" hidden>Отменить</button>
+      </div>
+
+      <div class="vmp-progress" id="vmpProgress" hidden>
+        <div class="vmp-progress-track"><span id="vmpProgressBar"></span></div>
+        <span class="vmp-progress-text" id="vmpProgressText">0%</span>
+      </div>
+
+      <div class="zaycev-state" id="vmpState" role="status" aria-live="polite" hidden></div>
+
+      <div class="vmp-result" id="vmpResult" hidden>
+        <div class="vmp-result-title" id="vmpResultTitle"></div>
+        <div class="vmp-result-meta" id="vmpResultMeta"></div>
+        <div class="vmp-result-actions">
+          <button class="primary-btn" id="vmpDownload" type="button">Скачать MP3</button>
+          <button class="vmp-another" id="vmpAnother" type="button">Ещё видео</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <input id="fileInput" type="file" multiple hidden
          accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.aiff,.aif,.caf,.m4b">
   <audio id="audio" preload="metadata"></audio>
 
   <script src="./app.js" defer></script>
+  <script src="./plugins/video-to-mp3/plugin.js" defer></script>
 </body>
 </html>

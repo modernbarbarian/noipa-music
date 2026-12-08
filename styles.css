@@ -198,6 +198,12 @@ h1 {
 
 .add-btn:active { opacity: 0.6; }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .search-wrap {
   position: relative;
   margin-top: 10px;
@@ -875,6 +881,189 @@ body.has-player .toast { bottom: calc(100px + var(--safe-bottom)); }
 
 [hidden] { display: none !important; }
 
+/* ---------- Zaycev search sheet ---------- */
+
+.zaycev-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 4px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--glass-btn);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: 0 1px 0 var(--glass-rim) inset;
+}
+
+.zaycev-btn:active { opacity: 0.6; }
+
+.zaycev-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--bg);
+  color: var(--text);
+  padding: calc(var(--safe-top) + 12px) 16px calc(var(--safe-bottom) + 24px);
+  overflow: auto;
+}
+
+.zaycev-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.zaycev-sheet-header h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.zaycev-close {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.zaycev-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.zaycev-search input {
+  flex: 1;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+}
+
+.zaycev-state {
+  margin: 8px 0 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.zaycev-state.error { color: var(--accent); }
+.zaycev-state.success { color: var(--accent); }
+
+.zaycev-quality {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.zaycev-quality select {
+  height: 36px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 10px;
+}
+
+.zaycev-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.zaycev-item {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.zaycev-thumb {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 2px;
+}
+
+.zaycev-item-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.zaycev-play,
+.zaycev-download {
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  padding: 6px 12px;
+}
+
+.zaycev-play:active,
+.zaycev-download:active { opacity: 0.6; }
+
+.zaycev-meta {
+  min-width: 0;
+}
+
+.zaycev-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zaycev-title:active { opacity: 0.6; }
+
+.zaycev-info {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.zaycev-source-link {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.zaycev-artist {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- Эффект нажатия на кнопки ---------- */
 
 button:active,
@@ -924,4 +1113,68 @@ button:active,
   .now-playing { animation: none; }
   .spinner { animation: none; }
   .mini-progress span { transition: none; }
+}
+
+/* ---------- Manual download chooser ---------- */
+
+.chooser-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chooser-subtitle {
+  margin: 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.chooser-link-wrap {
+  display: flex;
+  gap: 8px;
+}
+
+.chooser-link {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.chooser-copy {
+  flex: none;
+  height: 44px;
+  padding: 0 14px;
+}
+
+.chooser-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chooser-service {
+  flex: 1 1 150px;
+  min-height: 48px;
+}
+
+.chooser-status {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.chooser-status.success { color: var(--accent); }
+.chooser-status.error { color: var(--accent); }
+
+.chooser-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
 }

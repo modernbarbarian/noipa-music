@@ -1,0 +1,17 @@
+{
+  "id": "video-to-mp3",
+  "name": "Видео → MP3",
+  "version": "1.0.0",
+  "description": "Локальное извлечение аудиодорожки из видеофайла в MP3 без загрузки на сервер.",
+  "entry": "plugin.js",
+  "styles": "plugin.css",
+  "requires": "1",
+  "permissions": [
+    "library.write"
+  ],
+  "capabilities": [
+    "toast",
+    "i18n",
+    "format"
+  ]
+}

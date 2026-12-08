@@ -1,0 +1,277 @@
+/* Video → MP3 plugin — shares the host app's theme tokens. */
+
+.vmp-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.vmp-sheet {
+  padding-bottom: calc(var(--safe-bottom) + 32px);
+}
+
+.vmp-header {
+  align-items: flex-start;
+}
+
+.vmp-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.vmp-body {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.vmp-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 30px 18px 24px;
+  border: 1px dashed var(--separator);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.vmp-drop svg {
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.vmp-drop strong {
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.vmp-drop span {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.vmp-drop .vmp-hint {
+  max-width: 330px;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+
+.vmp-drop .primary-btn {
+  margin-top: 10px;
+  padding: 10px 20px;
+  font-size: 15px;
+}
+
+.vmp-drop.dragover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.vmp-file {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.vmp-file-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vmp-file-meta {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.vmp-quality {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.vmp-quality select {
+  min-width: 0;
+  height: 40px;
+  padding: 0 34px 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  color-scheme: dark;
+}
+
+.vmp-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.vmp-actions .primary-btn {
+  flex: 1;
+  padding: 13px 18px;
+}
+
+.vmp-actions .primary-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.vmp-cancel,
+.vmp-another {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 980px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vmp-cancel {
+  color: var(--accent);
+}
+
+.vmp-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.vmp-progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--progress-track);
+}
+
+.vmp-progress-track span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+
+.vmp-progress.indeterminate .vmp-progress-track span {
+  width: 34%;
+  animation: vmp-indeterminate 1.15s ease-in-out infinite;
+}
+
+.vmp-progress-text {
+  min-width: 42px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.vmp-result {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+}
+
+.vmp-result-title {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.vmp-result-meta {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.vmp-result-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 13px;
+}
+
+.vmp-result-actions .primary-btn {
+  flex: 1;
+  padding: 11px 16px;
+  font-size: 15px;
+}
+
+.vmp-btn[aria-expanded="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+body.vmp-open {
+  overflow: hidden;
+}
+
+@keyframes vmp-indeterminate {
+  0% { transform: translateX(-110%); }
+  55% { transform: translateX(180%); }
+  100% { transform: translateX(300%); }
+}
+
+@media (max-width: 380px) {
+  .topbar-row {
+    gap: 8px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .topbar-actions .add-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .topbar-actions .add-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  h1 {
+    font-size: 28px;
+  }
+
+  .vmp-drop {
+    padding: 24px 14px 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vmp-drop,
+  .vmp-progress-track span,
+  .vmp-progress.indeterminate .vmp-progress-track span {
+    animation: none;
+    transition: none;
+  }
+
+  .vmp-progress.indeterminate .vmp-progress-track span {
+    transform: translateX(90%);
+  }
+}
+
+:where(#vmpBtn, #vmpSheet button, #vmpSheet select):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

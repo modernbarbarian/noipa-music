@@ -17,6 +17,11 @@ const SHUFFLE_KEY = 'player.shuffle';
 const REPEAT_KEY = 'player.repeat';
 
 let dbPromise = null;
+let youtubeConversionActive = false;
+let youtubeConversionCancelled = false;
+let youtubeConversionToken = 0;
+let youtubeSourceAbortController = null;
+const youtubeDownloadsInFlight = new Map();
 
 function openDB() {
   if (!dbPromise) {
@@ -82,13 +87,13 @@ const T = {
     playbackError: 'Не удалось воспроизвести файл',
     playbackStartError: 'Не удалось запустить воспроизведение',
     removeConfirm: 'Удалить «{t}» из медиатеке?',
-    removed: 'Удалено из медиатеке',
+    removed: 'Удалено из медиатеки',
     removeError: 'Не удалось удалить песню',
     shuffleOn: 'Перемешивание включено',
     shuffleOff: 'Перемешивание выключено',
     repeatOff: 'Повтор выключен',
     repeatOne: 'Повтор одной песни',
-    repeatAll: 'Повтор всей медиатеке',
+    repeatAll: 'Повтор всей медиатеки',
     play: 'Играть',
     pause: 'Пауза',
     next: 'Следующая песня',
@@ -98,6 +103,33 @@ const T = {
     closePlayer: 'Свернуть плеер',
     artistLabel: 'Аудио',
     noTitle: 'Без названия',
+    downloadMp3: 'Скачать MP3',
+    downloadMp3Aria: 'Скачать MP3: {t}',
+    openPlay: 'Открыть и играть {t}',
+    youtubeMusicSource: 'YouTube Music',
+    youtubeMusicDefaultArtist: 'YouTube Music',
+    youtubeMusicVideoTitle: 'видео YouTube Music',
+    youtubeMusicAudioTitle: 'аудио YouTube Music',
+    searchingYoutubeMusic: 'Ищем в YouTube Music…',
+    youtubeMusicUnavailable: 'YouTube Music сейчас недоступен',
+    youtubeAudioFormatUnavailable: 'Не удалось получить аудиоформат YouTube Music',
+    youtubeAudioTrackUnavailable: 'Не удалось получить аудиодорожку YouTube Music',
+    youtubeAudioVideoUnavailable: 'Не удалось получить видео со звуком YouTube Music',
+    youtubeVideoUnavailable: 'Не удалось определить видео YouTube Music Music',
+    youtubeAudioPlayDenied: 'Браузер не разрешил воспроизведение YouTube Music',
+    youtubeAudioErrorLog: 'Ошибка YouTube Music',
+    youtubeAudioSearchTitle: 'Поиск YouTube Music',
+    youtubeAudioSearchHint: 'Название песни, трек или исполнитель',
+    youtubeAudioSearchEmpty: 'Подходящих песен не найдено',
+    youtubeAudioNothingFound: 'Ничего не найдено',
+    chooserTitle: 'Куда скачать?',
+    chooserSubtitle: 'Выберите сайт для скачивания «{t}»',
+    chooserCopy: 'Копировать',
+    chooserCopied: 'Ссылка скопирована',
+    chooserCopyFailed: 'Не удалось скопировать — выделите ссылку и скопируйте вручную',
+    chooserPopupBlocked: 'Браузер заблокировал вкладку. Откройте сайт вручную: {u}',
+    chooserOpen: 'Открыть {s}',
+    chooserNote: 'Ссылка копируется в буфер обмена. Вставьте её на выбранном сайте и нажмите «Скачать» — файл сохранится на устройство.',
     adding: 'Добавляем {i} из {n}',
     ariaPlayTrack: 'Играть: {t}',
     ariaRemoveTrack: 'Удалить: {t}',
@@ -137,6 +169,33 @@ const T = {
     closePlayer: 'Minimize player',
     artistLabel: 'Audio',
     noTitle: 'Untitled',
+    downloadMp3: 'Download MP3',
+    downloadMp3Aria: 'Download MP3: {t}',
+    openPlay: 'Open and play {t}',
+    youtubeMusicSource: 'YouTube Music',
+    youtubeMusicDefaultArtist: 'YouTube Music',
+    youtubeMusicVideoTitle: 'YouTube Music video',
+    youtubeMusicAudioTitle: 'YouTube Music audio',
+    searchingYoutubeMusic: 'Searching YouTube Music…',
+    youtubeMusicUnavailable: 'YouTube Music is unavailable',
+    youtubeAudioFormatUnavailable: 'Could not obtain YouTube Music audio format',
+    youtubeAudioTrackUnavailable: 'Could not obtain YouTube Music audio track',
+    youtubeAudioVideoUnavailable: 'Could not obtain YouTube Music video with audio',
+    youtubeVideoUnavailable: 'Could not determine YouTube Music video',
+    youtubeAudioPlayDenied: 'Browser denied YouTube Music playback',
+    youtubeAudioErrorLog: 'YouTube Music error',
+    youtubeAudioSearchTitle: 'YouTube Music search',
+    youtubeAudioSearchHint: 'Song, track or artist',
+    youtubeAudioSearchEmpty: 'No matching songs found',
+    youtubeAudioNothingFound: 'Nothing found',
+    chooserTitle: 'Where to download?',
+    chooserSubtitle: 'Choose a site to download "{t}"',
+    chooserCopy: 'Copy',
+    chooserCopied: 'Link copied',
+    chooserCopyFailed: 'Could not copy — select the link and copy it manually',
+    chooserPopupBlocked: 'The browser blocked the tab. Open the site manually: {u}',
+    chooserOpen: 'Open {s}',
+    chooserNote: 'The link is copied to the clipboard. Paste it on the selected site and press "Download" — the file will be saved to your device.',
     adding: 'Adding {i} of {n}',
     ariaPlayTrack: 'Play: {t}',
     ariaRemoveTrack: 'Delete: {t}',
@@ -191,6 +250,7 @@ const playerTitle = document.getElementById('pTitle');
 const playerArtist = document.getElementById('pArtist');
 const playBtn = document.getElementById('playBtn');
 const nextBtn = document.getElementById('nextBtn');
+const playerActionBtn = document.getElementById('playerActionBtn');
 
 const nowPlaying = document.getElementById('nowPlaying');
 const npBg = document.getElementById('npBg');
@@ -213,8 +273,33 @@ const progressText = document.getElementById('progressText');
 const clearBtn = document.getElementById('clearBtn');
 const addBtn = document.getElementById('addBtn');
 const addBtn2 = document.getElementById('addBtn2');
+const youtubeBtn = document.getElementById('youtubeBtn');
+const youtubeSheet = document.getElementById('youtubeSheet');
+const youtubeClose = document.getElementById('youtubeClose');
+const youtubeInput = document.getElementById('youtubeInput');
+const youtubeGo = document.getElementById('youtubeGo');
+const youtubeState = document.getElementById('youtubeState');
+const youtubeList = document.getElementById('youtubeList');
+const downloadChooser = document.getElementById('downloadChooser');
+const chooserClose = document.getElementById('chooserClose');
+const chooserTitle = document.getElementById('chooserTitle');
+const chooserSubtitle = document.getElementById('chooserSubtitle');
+const chooserLink = document.getElementById('chooserLink');
+const chooserCopy = document.getElementById('chooserCopy');
+const chooserStatus = document.getElementById('chooserStatus');
+const chooserNote = document.querySelector('.chooser-note');
+const chooserServices = Array.from(document.querySelectorAll('.chooser-service'));
+const zaycevBtn = document.getElementById('zaycevBtn');
+const zaycevSheet = document.getElementById('zaycevSheet');
+const zaycevClose = document.getElementById('zaycevClose');
+const zaycevInput = document.getElementById('zaycevInput');
+const zaycevGo = document.getElementById('zaycevGo');
+const zaycevState = document.getElementById('zaycevState');
+const zaycevList = document.getElementById('zaycevList');
 
 const MORE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+const PLAYER_DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
+const PLAYER_TRASH_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 
 /* ================= Утилиты ================= */
 
@@ -319,7 +404,11 @@ function artGradient(track) {
 
 function applyArt(element, track) {
   if (!element) return;
-  element.style.backgroundImage = artGradient(track);
+  if (track && track.image) {
+    element.style.backgroundImage = `url(${track.image})`;
+  } else {
+    element.style.backgroundImage = artGradient(track);
+  }
 }
 
 /* ================= Тост и прогресс ================= */
@@ -385,7 +474,7 @@ async function importFiles(fileList) {
 
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index];
-    showProgress(`Добавляем ${index + 1} из ${files.length}`);
+    showProgress(t('adding', { i: index + 1, n: files.length }));
     try {
       const duration = await probeDuration(file);
       const { title, artist } = parseFileName(file.name);
@@ -559,6 +648,54 @@ function updateSeekUI(current, duration) {
   npRemain.textContent = `-${formatTime(Math.max(0, safeDuration - current))}`;
 }
 
+function setPlayerAction(downloaded, busy = false, visible = true) {
+  playerActionBtn.hidden = !visible;
+  playerActionBtn.disabled = busy || !visible;
+  playerActionBtn.dataset.downloaded = downloaded ? 'true' : 'false';
+  playerActionBtn.classList.toggle('busy', busy);
+  playerActionBtn.innerHTML = downloaded ? PLAYER_TRASH_ICON : PLAYER_DOWNLOAD_ICON;
+  const label = downloaded ? 'Удалить' : 'Скачать';
+  playerActionBtn.setAttribute('aria-label', label);
+  playerActionBtn.title = busy ? 'Подготавливаем файл…' : label;
+}
+
+let playerActionVersion = 0;
+let playerActionBusy = false;
+let youtubeReturnFocus = null;
+
+async function trackHasDownloadedBlob(id) {
+  try {
+    const audio = await db.get(STORE_BLOBS, id);
+    if (!audio || !audio.size || String(audio.type || '').toLowerCase().startsWith('video/')) return false;
+    const track = getTrack(id);
+    if (track && track.sourceType === 'youtube-music-to-mp3') {
+      return String(track.type || '').toLowerCase() === 'audio/mpeg'
+        && String(track.name || '').toLowerCase().endsWith('.mp3')
+        && String(audio.type || '').toLowerCase() === 'audio/mpeg'
+        && (!track.source || track.source === 'youtube-music-to-mp3')
+        && await hasMp3BlobSignature(audio);
+    }
+    return true;
+  } catch (error) {
+    console.warn('Не удалось проверить сохранённый файл', error);
+    return false;
+  }
+}
+
+async function refreshPlayerAction() {
+  const requestId = ++playerActionVersion;
+  const id = state.currentId;
+  const track = id ? getTrack(id) : null;
+  if (!track) {
+    setPlayerAction(false, false, false);
+    return;
+  }
+
+  const downloaded = await trackHasDownloadedBlob(id);
+  if (requestId !== playerActionVersion || state.currentId !== id) return;
+  setPlayerAction(downloaded, playerActionBusy, true);
+}
+
 function renderPlayer(track) {
   const hasTrack = Boolean(track);
   miniPlayer.hidden = !hasTrack;
@@ -567,6 +704,8 @@ function renderPlayer(track) {
   if (!hasTrack) {
     playerTitle.textContent = '—';
     playerArtist.textContent = '';
+    setPlayerAction(false, false, false);
+    void refreshPlayerAction();
     if (!nowPlaying.hidden) closeNowPlaying();
     return;
   }
@@ -588,6 +727,7 @@ function renderPlayer(track) {
     : track.duration;
 
   updateSeekUI(0, duration);
+  void refreshPlayerAction();
 }
 
 function openNowPlaying() {
@@ -687,24 +827,61 @@ async function prepareTrack(id, { resetTime = false } = {}) {
     return true;
   }
 
-  let blob;
+  const track = getTrack(id);
+
+  function useRemoteSource(audioUrl) {
+    if (!audioUrl) return false;
+    if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
+    audio.src = audioUrl;
+    audio.load();
+    loadedTrackId = id;
+    if (resetTime) {
+      try { audio.currentTime = 0; } catch { /* metadata not loaded yet */ }
+    }
+    return true;
+  }
+
+  let blob = null;
   try {
     blob = await db.get(STORE_BLOBS, id);
   } catch (error) {
     console.error('Не удалось прочитать файл', error);
   }
 
-  if (!blob) {
-    showToast(t('fileNotFound'), 3000);
-    return false;
+  // Сохранённый аудиофайл всегда важнее просроченной или недоступной ссылки.
+  if (blob && blob.size && !String(blob.type || '').toLowerCase().startsWith('video/')) {
+    if (objectURL) URL.revokeObjectURL(objectURL);
+    objectURL = URL.createObjectURL(blob);
+    audio.src = objectURL;
+    audio.load();
+    loadedTrackId = id;
+    if (resetTime) audio.currentTime = 0;
+    return true;
   }
 
-  if (objectURL) URL.revokeObjectURL(objectURL);
-  objectURL = URL.createObjectURL(blob);
-  audio.src = objectURL;
-  loadedTrackId = id;
-  if (resetTime) audio.currentTime = 0;
-  return true;
+  // YouTube хранится в медиатеке без видео; получаем только аудиодорожку.
+  if (track && track.sourceType === 'youtube') {
+    const audioUrl = await fetchYoutubeStreamUrl(track.youtubeId || youtubeVideoIdFromUrl(track.sourceUrl));
+    return useRemoteSource(audioUrl);
+  }
+
+  // Zaycev tracks: use sourceUrl directly (streaming) instead of IndexedDB blob
+  if (track && track.zaycev && track.sourceUrl) {
+    return useRemoteSource(track.sourceUrl);
+  }
+
+  if (track && track.zaycev && track.zaycevId) {
+    try {
+      const audioUrl = await fetchZaycevStreamUrl(track.zaycevId);
+      track.sourceUrl = audioUrl;
+      return useRemoteSource(audioUrl);
+    } catch (e) {
+      console.warn('Не удалось получить поток Zaycev', e);
+    }
+  }
+
+  showToast(t('fileNotFound'), 3000);
+  return false;
 }
 
 async function playById(id, { autoplay = true, rebuildQueue = false } = {}) {
@@ -749,7 +926,7 @@ function togglePlay() {
       playById(state.currentId);
       return;
     }
-    audio.play().catch(() => showToast('Не удалось запустить воспроизведение'));
+    audio.play().catch(() => showToast(t('playbackStartError')));
   } else {
     audio.pause();
   }
@@ -802,7 +979,919 @@ function resetPlayback() {
   renderLibrary();
 }
 
+/* ================= Сохранение в медиатеку ================= */
+
+const SAVED_AUDIO_EXTENSION = /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|aiff?|caf|webm)$/i;
+
+function audioExtensionForTrack(track) {
+  const type = String(track.type || '').toLowerCase();
+  if (type.includes('webm')) return 'webm';
+  if (type.includes('ogg')) return 'ogg';
+  if (type.includes('audio/mp4') || type.includes('audio/m4a') || type.includes('audio/mp4a')) return 'm4a';
+  if (type.includes('audio/mpeg') || type.includes('audio/mp3')) return 'mp3';
+  if (type.includes('audio/wav') || type.includes('audio/wave')) return 'wav';
+  if (type.includes('audio/flac')) return 'flac';
+  if (track.sourceType === 'youtube') return 'mp3';
+  return 'mp3';
+}
+
+function playerDownloadName(track) {
+  let name = track.name || `${track.artist ? `${track.artist} - ` : ''}${track.title || 'Песня'}`;
+  name = name.replace(/[\\/:*?"<>|]/g, '-');
+  if (SAVED_AUDIO_EXTENSION.test(name)) return name;
+  return `${name.replace(/\.[^.]+$/, '')}.${audioExtensionForTrack(track)}`;
+}
+
+async function downloadCurrentTrack() {
+  const track = getTrack(state.currentId);
+  if (!track) return;
+
+  let blob = await db.get(STORE_BLOBS, track.id);
+  if (!blob || !blob.size) blob = null;
+
+  const savedMp3 = blob
+    && String(track.type || '').toLowerCase() === 'audio/mpeg'
+    && String(blob.type || '').toLowerCase() === 'audio/mpeg'
+    && await hasMp3BlobSignature(blob);
+
+  if (!savedMp3 && track.sourceType === 'youtube') {
+    await downloadYoutubeTrack({
+      id: track.youtubeId || youtubeVideoIdFromUrl(track.sourceUrl),
+      title: track.title || track.name,
+      artist: track.artist,
+      duration: track.duration,
+      image: track.image || track.originalThumbnail,
+      sourceUrl: track.originalSourceUrl || track.sourceUrl,
+      originalName: track.originalName,
+    });
+    return;
+  }
+
+  if (!savedMp3 && track.sourceType === 'youtube-music-to-mp3') {
+    const videoId = track.youtubeId || youtubeVideoIdFromUrl(track.originalSourceUrl || track.sourceUrl);
+    if (videoId) {
+      await downloadYoutubeTrack({
+        id: videoId,
+        title: track.title || track.name,
+        artist: track.artist,
+        duration: track.duration,
+        image: track.originalThumbnail || track.image,
+        sourceUrl: track.originalSourceUrl || track.sourceUrl,
+        originalName: track.originalName,
+      }, track.id);
+      return;
+    }
+    throw new Error(IS_RU
+      ? 'Сохранённый MP3 повреждён или имеет неверный формат. Исходное видео недоступно; исходный файл не удалён.'
+      : 'The saved MP3 is damaged or has the wrong format. The source video is unavailable; nothing was removed.');
+  }
+
+  if (!blob) {
+    let audioUrl = '';
+    if (track.zaycev && track.zaycevId) {
+      audioUrl = await fetchZaycevDownloadUrl(track.zaycevId);
+    } else if (track.sourceUrl) {
+      audioUrl = track.sourceUrl;
+    }
+    if (!audioUrl) throw new Error('Не удалось получить ссылку на файл');
+
+    const response = await fetch(audioUrl, { credentials: 'omit' });
+    if (!response.ok) throw new Error(`download failed ${response.status}`);
+    const responseType = (response.headers.get('content-type') || '').toLowerCase();
+    if (responseType.startsWith('video/')) throw new Error('Источник вернул видео, а не аудио');
+    blob = await response.blob();
+    if (!blob || !blob.size) throw new Error('Пустой аудиофайл');
+    if (String(blob.type || '').toLowerCase().startsWith('video/')) throw new Error('Источник вернул видео, а не аудио');
+
+    try {
+      await db.put(STORE_BLOBS, blob, track.id);
+      track.size = blob.size;
+      track.type = blob.type || track.type || 'audio/mpeg';
+      await db.put(STORE_TRACKS, track);
+      renderLibrary();
+    } catch (error) {
+      console.warn('Файл скачан, но не сохранён в медиатеку', error);
+      showToast('Файл сохранён, но не добавлен в медиатеку');
+    }
+  }
+
+  await saveDownloadedFile(blob, playerDownloadName(track), track.sourceType === 'youtube' ? 'youtube' : 'zaycev');
+}
+
+async function handlePlayerAction() {
+  if (playerActionBusy) return;
+  const id = state.currentId;
+  if (!id) return;
+
+  playerActionBusy = true;
+  const downloaded = await trackHasDownloadedBlob(id);
+  setPlayerAction(downloaded, true, true);
+
+  try {
+    if (downloaded) {
+      await removeTrack(id);
+    } else {
+      await downloadCurrentTrack();
+    }
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    console.error('Не удалось обработать файл', error);
+    showToast(downloaded ? 'Не удалось удалить песню' : 'Не удалось скачать трек');
+  } finally {
+    playerActionBusy = false;
+    await refreshPlayerAction();
+  }
+}
+
+/* ================= YouTube: аудио-поиск ================= */
+
+const REMOTE_SOURCE_MAX_SIZE = 300 * 1024 * 1024;
+const YOUTUBE_API_BASES = [
+  'https://pipedapi.ducks.party',
+  'https://api.piped.private.coffee',
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi-libre.kavin.rocks',
+  'https://piped-api.leptons.xyz',
+  'https://pipedapi.drgns.space',
+  'https://pipedapi.orangenet.cc',
+  'https://pipedapi.smnicolas.com',
+];
+
+function youtubeTrackId(videoId) {
+  return `youtube-${videoId}`;
+}
+
+function youtubeWatchUrl(videoId) {
+  return `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+}
+
+function youtubeVideoIdFromUrl(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^[a-zA-Z0-9_-]{11}$/.test(text)) return text;
+  try {
+    const url = new URL(text, 'https://www.youtube.com');
+    const id = url.searchParams.get('v');
+    if (id) return id;
+    const short = url.hostname === 'youtu.be' ? url.pathname.split('/').filter(Boolean)[0] : '';
+    if (short) return short;
+    const match = url.pathname.match(/\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{11})/);
+    return match ? match[1] : '';
+  } catch {
+    return '';
+  }
+}
+
+function youtubeAudioUnavailable(message, code = 'YOUTUBE_AUDIO_UNAVAILABLE') {
+  const error = new Error(message);
+  error.name = 'YoutubeAudioUnavailable';
+  error.code = code;
+  return error;
+}
+
+async function fetchYoutubeJson(apiPath) {
+  let lastError = null;
+  for (const base of YOUTUBE_API_BASES) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(`${base}${apiPath}`, { credentials: 'omit', signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  throw youtubeAudioUnavailable(
+    IS_RU
+      ? `${t('youtubeMusicUnavailable')}${lastError ? `: ${lastError.message}` : ''}. ${IS_RU ? 'Проверьте интернет или попробуйте позже.' : 'Check your internet connection and try again.'}`
+      : `${t('youtubeMusicUnavailable')}${lastError ? `: ${lastError.message}` : ''}. ${IS_RU ? 'Проверьте интернет или попробуйте позже.' : 'Check your internet connection and try again.'}`,
+    'PROVIDER_UNAVAILABLE',
+  );
+}
+
+function setYoutubeState(message, kind = 'loading') {
+  youtubeState.hidden = false;
+  youtubeState.className = `zaycev-state ${kind}`;
+  youtubeState.textContent = message;
+}
+
+function youtubeAudioStreams(streams) {
+  if (!Array.isArray(streams)) return [];
+  return streams.filter((stream) => {
+    if (!stream || !stream.url || stream.url.startsWith('blob:')) return false;
+    const mime = String(stream.mimeType || '').toLowerCase();
+    if (!mime.startsWith('audio/')) return false;
+    if (mime.includes('video') || mime.includes('hls') || mime.includes('x-mpegurl') || mime.includes('mpegurl')) return false;
+    if (String(stream.itag ?? '') === '18') return false;
+    const format = String(stream.format || '').toLowerCase();
+    if (format.includes('hls') || format.includes('m3u8') || /\.m3u8(?:$|[?#])/.test(stream.url)) return false;
+    return true;
+  });
+}
+
+function chooseYoutubeAudioStream(streams) {
+  const audioStreams = youtubeAudioStreams(streams);
+  if (!audioStreams.length) return null;
+  return audioStreams.slice().sort((a, b) => {
+    const score = (stream) => Number(stream.bitrate || 0)
+      + (String(stream.mimeType || '').toLowerCase().includes('audio/mp4') ? 500000 : 0)
+      - (String(stream.mimeType || '').toLowerCase().includes('audio/webm') ? 100000 : 0);
+    return score(b) - score(a);
+  })[0];
+}
+
+async function getYoutubeStreamingData(videoId) {
+  let lastError = null;
+  for (const base of YOUTUBE_API_BASES) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(`${base}/streams/${encodeURIComponent(videoId)}`, { credentials: 'omit', signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const stream = chooseYoutubeAudioStream(data.audioStreams);
+      if (stream) return { data, stream };
+      lastError = youtubeAudioUnavailable(IS_RU ? 'У видео нет отдельной аудиодорожки' : 'The video has no separate audio track', 'NO_AUDIO_STREAM');
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  if (lastError?.name === 'YoutubeAudioUnavailable' && lastError?.code === 'NO_AUDIO_STREAM') throw lastError;
+  throw youtubeAudioUnavailable(
+    `${IS_RU ? t('youtubeAudioFormatUnavailable') : t('youtubeAudioFormatUnavailable')}${lastError ? `: ${lastError.message}` : ''}. ${IS_RU ? 'Видео недоступно или у него нет отдельной аудиодорожки.' : 'The video is unavailable or has no separate audio track.'}`,
+    lastError?.name === 'YoutubeAudioUnavailable' ? lastError.code : 'PROVIDER_UNAVAILABLE',
+  );
+}
+
+async function fetchYoutubeStreamUrl(videoId) {
+  const { stream } = await getYoutubeStreamingData(videoId);
+  return stream.url;
+}
+
+function chooseYoutubeCombinedVideoStream(streams) {
+  const candidates = Array.isArray(streams) ? streams : [];
+  return candidates.filter((stream) => {
+    if (!stream?.url || stream.url.startsWith('blob:')) return false;
+    const mime = String(stream.mimeType || stream.type || '').toLowerCase();
+    if (!mime.startsWith('video/')) return false;
+    if (mime.includes('mpegurl') || mime.includes('mpeg-url') || /\.m3u8(?:$|[?#])/i.test(stream.url)) return false;
+    if (stream.videoOnly === true || stream.videoOnly === 'true') return false;
+    if (stream.hasAudio === false || stream.hasAudio === 'false') return false;
+    return stream.videoOnly === false
+      || stream.videoOnly === 'false'
+      || stream.hasAudio === true
+      || stream.hasAudio === 'true'
+      || stream.combined === true
+      || Number(stream.itag) === 18;
+  }).sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0))[0] || null;
+}
+
+async function fetchRemoteSourceBlob(url, sourceName, failureMessage, signal = null) {
+  let response;
+  try {
+    response = await fetch(url, { credentials: 'omit', signal });
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError' || error?.code === 'cancelled') throw conversionCancelledError();
+    throw youtubeAudioUnavailable(`${failureMessage}: ${error.message || 'сеть или CORS'}`, 'FETCH_FAILED');
+  }
+  if (!response.ok) {
+    throw youtubeAudioUnavailable(`${failureMessage} (${response.status})`, response.status === 403 || response.status === 410 ? 'SOURCE_RESTRICTED' : 'SOURCE_UNAVAILABLE');
+  }
+  const contentLength = Number(response.headers.get('content-length') || 0);
+  if (contentLength > REMOTE_SOURCE_MAX_SIZE) throw remoteSourceTooLargeError();
+  let blob;
+  try { blob = await response.blob(); } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError' || error?.code === 'cancelled') throw conversionCancelledError();
+    throw youtubeAudioUnavailable(`${failureMessage}: ${error.message || 'не удалось прочитать данные'}`, 'FETCH_FAILED');
+  }
+  if (!blob || !blob.size) throw youtubeAudioUnavailable('Источник вернул пустой файл', 'EMPTY');
+  if (blob.size > REMOTE_SOURCE_MAX_SIZE) throw remoteSourceTooLargeError();
+  return { blob, sourceName, sourceUrl: url, responseType: response.headers.get('content-type') || blob.type || '' };
+}
+
+function conversionCancelledError() {
+  const error = new Error('Извлечение отменено');
+  error.name = 'AbortError';
+  error.code = 'cancelled';
+  return error;
+}
+
+function checkYoutubeConversionCancelled(token) {
+  if (youtubeConversionCancelled || token !== youtubeConversionToken) throw conversionCancelledError();
+}
+
+function remoteSourceTooLargeError() {
+  return youtubeAudioUnavailable('too-large',
+    IS_RU ? 'Источник больше 300 МБ. Выберите видео поменьше.' : 'The source is larger than 300 MB. Choose a smaller video.');
+}
+
+function cancelYoutubeConversion() {
+  if (!youtubeConversionActive) return;
+  youtubeConversionCancelled = true;
+  if (youtubeSourceAbortController) youtubeSourceAbortController.abort();
+  try { window.NoipaVideoToMp3Plugin?.cancel?.(true); } catch { /* already idle */ }
+  try { setYoutubeState(IS_RU ? 'Извлечение отменено.' : 'Conversion cancelled.', 'error'); } catch { /* UI not ready */ }
+}
+
+async function fetchYoutubeConversionSource(videoId, signal = null) {
+  let lastError = null;
+  for (const base of YOUTUBE_API_BASES) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const onAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+    let data = null;
+    try {
+      const response = await fetch(`${base}/streams/${encodeURIComponent(videoId)}`, { credentials: 'omit', signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      data = await response.json();
+    } catch (error) {
+      if (signal?.aborted) throw conversionCancelledError();
+      lastError = error;
+      continue;
+    } finally {
+      clearTimeout(timeout);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+    if (signal?.aborted) throw conversionCancelledError();
+
+    const originalTitle = String(data.title || t('youtubeMusicVideoTitle'));
+    const audioStream = chooseYoutubeAudioStream(data.audioStreams);
+    if (audioStream) {
+      const sourceName = `${data.uploader || ''} - ${originalTitle}.audio`.replace(/^\s*-\s*/, '');
+      return {
+        ...(await fetchRemoteSourceBlob(audioStream.url, sourceName, IS_RU ? t('youtubeAudioTrackUnavailable') : t('youtubeAudioTrackUnavailable'), signal)),
+        sourceType: 'audio',
+        sourceName,
+      };
+    }
+
+    const combinedStream = chooseYoutubeCombinedVideoStream(data.videoStreams);
+    if (combinedStream) {
+      const sourceName = `${data.uploader || ''} - ${originalTitle}.video`.replace(/^\s*-\s*/, '');
+      return {
+        ...(await fetchRemoteSourceBlob(combinedStream.url, sourceName, IS_RU ? t('youtubeAudioVideoUnavailable') : t('youtubeAudioVideoUnavailable'), signal)),
+        sourceType: 'video',
+        sourceName,
+      };
+    }
+
+    lastError = youtubeAudioUnavailable(IS_RU ? 'У видео нет доступной аудиодорожки или комбинированного видео со звуком' : 'The video has no available audio track or combined video with audio', 'NO_AUDIO_STREAM');
+  }
+
+  if (lastError?.name === 'YoutubeAudioUnavailable') throw lastError;
+  throw youtubeAudioUnavailable(
+    `${IS_RU ? t('youtubeAudioFormatUnavailable') : t('youtubeAudioFormatUnavailable')}${lastError ? `: ${lastError.message}` : ''}. ${IS_RU ? 'Видео недоступно, ограничено или у него нет аудио.' : 'The video is unavailable, restricted or has no audio.'}`,
+    lastError ? 'PROVIDER_UNAVAILABLE' : 'NO_SOURCE',
+  );
+}
+
+function createYoutubeRecord(row) {
+  const videoId = String(row.id || youtubeVideoIdFromUrl(row.sourceUrl) || '').trim();
+  if (!videoId) throw youtubeAudioUnavailable(IS_RU ? t('youtubeVideoUnavailable') : t('youtubeVideoUnavailable'), 'INVALID_RESULT');
+  const id = youtubeTrackId(videoId);
+  const title = String(row.title || t('youtubeMusicAudioTitle'));
+  const artist = String(row.artist || row.uploader || t('youtubeMusicDefaultArtist'));
+  return {
+    id,
+    name: `${artist ? `${artist} - ` : ''}${title}`,
+    title,
+    artist,
+    size: 0,
+    type: 'audio/mp4',
+    duration: Number(row.duration) || 0,
+    addedAt: Date.now(),
+    sourceType: 'youtube',
+    youtubeId: videoId,
+    sourceUrl: youtubeWatchUrl(videoId),
+    image: row.image || '',
+    zaycev: false,
+  };
+}
+
+async function persistYoutubeRecord(record) {
+  try { await db.put(STORE_TRACKS, record); } catch (error) { console.warn(IS_RU ? 'Запись YouTube Music не сохранена в медиатеку' : 'YouTube Music record not saved to library', error); }
+}
+
+function renderYoutubeTracks(rows) {
+  youtubeList.textContent = '';
+  rows.forEach((row) => {
+    const li = document.createElement('li');
+    li.className = 'zaycev-item';
+
+    const meta = document.createElement('div');
+    meta.className = 'zaycev-meta';
+    const titleEl = document.createElement('button');
+    titleEl.type = 'button';
+    titleEl.className = 'zaycev-title';
+    titleEl.textContent = row.title;
+    titleEl.setAttribute('aria-label', t('chooserOpen', { s: row.title || 'video' }));
+    titleEl.addEventListener('click', () => {
+      const link = row.sourceUrl || (row.youtubeId ? youtubeWatchUrl(row.youtubeId) : '');
+      closeYoutube();
+      openDownloadChooser(link, row.title);
+    });
+    const artistEl = document.createElement('div');
+    artistEl.className = 'zaycev-artist';
+    artistEl.textContent = row.artist || t('youtubeMusicDefaultArtist');
+    const infoEl = document.createElement('div');
+    infoEl.className = 'zaycev-info';
+    infoEl.textContent = [row.duration ? formatTime(row.duration) : '', t('youtubeMusicSource'), 'MP3'].filter(Boolean).join(' · ');
+    meta.append(titleEl, artistEl, infoEl);
+
+    let safeSourceUrl = '';
+    try {
+      const parsedSourceUrl = new URL(row.sourceUrl || '', document.baseURI);
+      if (['http:', 'https:'].includes(parsedSourceUrl.protocol)) safeSourceUrl = parsedSourceUrl.href;
+    } catch { /* no source link */ }
+    if (safeSourceUrl) {
+      const sourceLink = document.createElement('a');
+      sourceLink.className = 'zaycev-source-link';
+      sourceLink.href = safeSourceUrl;
+      sourceLink.target = '_blank';
+      sourceLink.rel = 'noopener noreferrer';
+      sourceLink.textContent = IS_RU ? 'Открыть в YouTube Music' : 'Open in YouTube Music';
+      meta.append(sourceLink);
+    }
+
+    let safeImageUrl = '';
+    try {
+      const parsedImageUrl = new URL(row.image || '', document.baseURI);
+      if (['http:', 'https:'].includes(parsedImageUrl.protocol)) safeImageUrl = parsedImageUrl.href;
+    } catch { /* no artwork */ }
+
+    if (safeImageUrl) {
+      const thumbnail = document.createElement('img');
+      thumbnail.className = 'zaycev-thumb';
+      thumbnail.src = safeImageUrl;
+      thumbnail.alt = '';
+      thumbnail.loading = 'lazy';
+      thumbnail.referrerPolicy = 'no-referrer';
+      li.append(thumbnail);
+    }
+    li.append(meta);
+    youtubeList.appendChild(li);
+  });
+}
+
+function showYoutubeFailure(error) {
+  if (error?.name === 'AbortError') return;
+  console.warn(t('youtubeAudioErrorLog'), error);
+  const message = error?.message || (IS_RU ? 'Не удалось обработать трек' : 'Could not process the track');
+  showToast(message, 4000);
+  try {
+    if (!youtubeSheet.hidden) setYoutubeState(message, 'error');
+  } catch { /* UI may not be ready yet */ }
+}
+
+async function youtubeSearch() {
+  const query = youtubeInput.value.trim();
+  if (!query) {
+    setYoutubeState(IS_RU ? 'Введите название песни или исполнителя' : 'Enter a song title or artist', 'error');
+    return;
+  }
+
+  setYoutubeState(t('searchingYoutubeMusic'));
+  youtubeList.textContent = '';
+
+  try {
+    const data = await fetchYoutubeJson(`/search?q=${encodeURIComponent(query)}&filter=music_songs`);
+    const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
+    const sourceRows = items.filter((item) => !item.type || item.type === 'stream').map((item) => {
+      const videoId = youtubeVideoIdFromUrl(item.url || item.id || item.sourceUrl || '');
+      const sourceUrl = item.sourceUrl || item.originalSourceUrl
+        || (typeof item.url === 'string' && /^https?:\/\//i.test(item.url) ? item.url : youtubeWatchUrl(videoId));
+      const title = String(item.title || '');
+      const artist = String(item.uploaderName || item.uploader || item.channelName || item.artist || t('youtubeMusicDefaultArtist'));
+      const image = item.thumbnail || item.thumbnailUrl || item.image || '';
+      return {
+        id: videoId,
+        youtubeId: videoId,
+        title,
+        artist,
+        duration: Number(item.duration) || 0,
+        image,
+        sourceUrl,
+        originalSource: sourceUrl,
+        originalSourceUrl: sourceUrl,
+        originalName: title,
+        originalSourceId: videoId,
+        sourceId: videoId,
+        originalThumbnail: image,
+        originalArtwork: image,
+        originalType: item.type || 'stream',
+        sourceKind: 'music',
+        restrictions: item.restrictions || item.blockedBy || item.errorMessage || '',
+        sourceType: 'youtube',
+      };
+    }).filter((row) => row.id);
+
+    // Source may broaden results; explicitly check relevance.
+    const matchingRows = sourceRows.filter((row) => zaycevMatchesQuery(row, query));
+    if (!matchingRows.length) {
+      setYoutubeState(sourceRows.length ? t('youtubeAudioSearchEmpty') : t('youtubeAudioNothingFound'), 'empty');
+      return;
+    }
+
+    renderYoutubeTracks(matchingRows.slice(0, 20));
+    setYoutubeState(`${IS_RU ? 'Найдено' : 'Found'}: ${Math.min(matchingRows.length, 20)}`, 'success');
+  } catch (error) {
+    showYoutubeFailure(error);
+  }
+}
+
+async function ensureYoutubeRecord(row) {
+  const fresh = createYoutubeRecord(row);
+  const id = fresh.id;
+  const existing = getTrack(id);
+  if (existing) {
+    renderPlayer(existing);
+    return existing;
+  }
+
+  fresh.image = fresh.image || '';
+  state.tracks.unshift(fresh);
+  state.queue = [id, ...state.queue.filter((queued) => queued !== id)];
+  await persistYoutubeRecord(fresh);
+  renderLibrary();
+  return fresh;
+}
+
+async function playYoutubeTrack(row) {
+  const record = await ensureYoutubeRecord(row);
+  const id = record.id;
+  const switching = state.currentId !== id;
+  state.currentId = id;
+  localStorage.setItem(LAST_TRACK_KEY, id);
+  if (!state.queue.includes(id)) state.queue.unshift(id);
+
+  let ready = false;
+  try { ready = await prepareTrack(id, { resetTime: switching }); } catch (error) { showYoutubeFailure(error); throw error; }
+  renderPlayer(record);
+  renderLibrary();
+  updateMediaSession(record);
+  if (!ready) {
+    const error = youtubeAudioUnavailable(IS_RU ? t('youtubeAudioTrackUnavailable') : t('youtubeAudioTrackUnavailable'));
+    showToast(error.message, 4000);
+    setYoutubeState(error.message, 'error');
+    throw error;
+  }
+
+  try {
+    await audio.play();
+    setPlayingUI(true);
+  } catch (error) {
+    console.warn(t('youtubeAudioPlayDenied'), error);
+    setPlayingUI(false);
+    showToast(t('playbackStartError'));
+    throw error;
+  }
+}
+
+async function persistYoutubeAudio(record, blob) {
+  try {
+    await db.put(STORE_BLOBS, blob, record.id);
+    record.size = blob.size;
+    record.type = blob.type || record.type || 'audio/mp4';
+    await db.put(STORE_TRACKS, record);
+    renderLibrary();
+  } catch (error) {
+    console.warn(IS_RU ? 'Аудио получено, но не сохранено в медиатеку' : 'Audio retrieved but not saved to library', error);
+  }
+}
+
+function trackSourceId(track) {
+  if (!track) return '';
+  return String(track.sourceId || track.originalSourceId || track.youtubeId || youtubeVideoIdFromUrl(track.originalSourceUrl || track.sourceUrl) || '').trim();
+}
+
+async function findValidSavedYoutubeMusicOutput(videoId) {
+  if (!videoId) return null;
+  let tracks = [];
+  try { tracks = await db.getAll(STORE_TRACKS); } catch (error) { console.warn(error); }
+  const candidates = Array.isArray(tracks) ? tracks : state.tracks;
+  for (const track of candidates) {
+    if (!track || track.sourceType !== 'youtube-music-to-mp3') continue;
+    const sourceId = trackSourceId(track);
+    if (sourceId !== videoId) continue;
+    if (String(track.type || '').toLowerCase() !== 'audio/mpeg') continue;
+    if (String(track.name || '').toLowerCase().endsWith('.mp3') !== true) continue;
+    if (track.outputStatus && track.outputStatus !== 'ready') continue;
+    let outputBlob = null;
+    try { outputBlob = await db.get(STORE_BLOBS, track.id); } catch (error) { console.warn(error); }
+    if (!outputBlob || !outputBlob.size || String(outputBlob.type || '').toLowerCase() !== 'audio/mpeg') continue;
+    if (!(await hasMp3BlobSignature(outputBlob))) continue;
+    return track;
+  }
+  return null;
+}
+
+const DOWNLOAD_SERVICES = {
+  ytdlp: { label: 'ytdlp.online', url: 'https://ytdlp.online/' },
+  cobalt: { label: 'cobalt.tools', url: 'https://cobalt.tools/' },
+};
+let chooserReturnFocus = null;
+let chooserCurrentLink = '';
+
+function openDownloadChooser(link, title) {
+  chooserCurrentLink = String(link || '');
+  if (!chooserCurrentLink) {
+    showToast(t('youtubeVideoUnavailable'), 4000);
+    return;
+  }
+  chooserReturnFocus = document.activeElement;
+  chooserLink.value = chooserCurrentLink;
+  chooserTitle.textContent = t('chooserTitle');
+  chooserSubtitle.textContent = t('chooserSubtitle', { t: title || t('noTitle') });
+  chooserCopy.textContent = t('chooserCopy');
+  if (chooserNote) chooserNote.textContent = t('chooserNote');
+  chooserStatus.hidden = true;
+  chooserStatus.className = 'chooser-status';
+  chooserStatus.textContent = '';
+  downloadChooser.hidden = false;
+  document.body.classList.add('zaycev-open');
+  downloadChooser.querySelector('.chooser-service')?.focus();
+}
+
+function closeDownloadChooser() {
+  downloadChooser.hidden = true;
+  if ((!youtubeSheet || youtubeSheet.hidden) && (!zaycevSheet || zaycevSheet.hidden)) {
+    document.body.classList.remove('zaycev-open');
+  }
+  if (chooserReturnFocus && typeof chooserReturnFocus.focus === 'function') chooserReturnFocus.focus();
+  chooserReturnFocus = null;
+}
+
+async function copyTextToClipboard(value) {
+  const text = String(value || '');
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    console.warn('Clipboard API failed, trying fallback', error);
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch (error) {
+    console.warn('Clipboard fallback failed', error);
+    return false;
+  }
+}
+
+function setChooserStatus(message, kind = '') {
+  chooserStatus.hidden = !message;
+  chooserStatus.className = `chooser-status${kind ? ` ${kind}` : ''}`;
+  chooserStatus.textContent = message || '';
+}
+
+async function chooseDownloadService(serviceId) {
+  const service = DOWNLOAD_SERVICES[serviceId];
+  if (!service) return;
+  const link = chooserCurrentLink || chooserLink.value.trim();
+  if (!link) {
+    setChooserStatus(IS_RU ? 'Не удалось определить ссылку на песню' : 'Could not determine the song link', 'error');
+    return;
+  }
+
+  // Start both actions inside the click gesture: clipboard first, then the tab.
+  // Awaiting the clipboard before opening the tab would let popup blockers reject it.
+  const copyPromise = copyTextToClipboard(link);
+  let tab = null;
+  try {
+    tab = window.open(service.url, '_blank');
+    if (tab) tab.opener = null;
+  } catch (error) { console.warn(error); }
+  const copied = await copyPromise;
+
+  if (copied) {
+    setChooserStatus(t('chooserCopied'), 'success');
+    showToast(t('chooserCopied'));
+  } else {
+    setChooserStatus(t('chooserCopyFailed'), 'error');
+  }
+
+  if (!tab) {
+    setChooserStatus(t('chooserPopupBlocked', { u: service.url }), 'error');
+  }
+}
+
+async function downloadYoutubeTrack(row, replaceOutputId = '') {
+  const incoming = row || {};
+  const videoId = String(incoming.id || incoming.youtubeId || youtubeVideoIdFromUrl(incoming.originalSourceUrl || incoming.sourceUrl) || '').trim();
+  if (!videoId) return downloadYoutubeTrackOnce(row, replaceOutputId);
+  const key = `${videoId}:${replaceOutputId || ''}`;
+  if (youtubeDownloadsInFlight.has(key)) return youtubeDownloadsInFlight.get(key);
+  const pending = downloadYoutubeTrackOnce(row, replaceOutputId);
+  youtubeDownloadsInFlight.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (youtubeDownloadsInFlight.get(key) === pending) youtubeDownloadsInFlight.delete(key);
+  }
+}
+
+async function downloadYoutubeTrackOnce(row, replaceOutputId = '') {
+  const conversionToken = ++youtubeConversionToken;
+  youtubeConversionActive = true;
+  youtubeConversionCancelled = false;
+  youtubeSourceAbortController = new AbortController();
+  try {
+    if (!replaceOutputId) {
+      const incoming = row || {};
+      const videoId = String(incoming.id || incoming.youtubeId || youtubeVideoIdFromUrl(incoming.originalSourceUrl || incoming.sourceUrl) || '').trim();
+      const savedOutput = await findValidSavedYoutubeMusicOutput(videoId);
+      if (savedOutput) return await downloadCurrentTrack(savedOutput);
+    }
+    return await downloadYoutubeTrackInternal(row, conversionToken, replaceOutputId);
+  } finally {
+    if (conversionToken === youtubeConversionToken) {
+      youtubeConversionActive = false;
+      youtubeConversionCancelled = false;
+      if (youtubeSourceAbortController) youtubeSourceAbortController.abort();
+      youtubeSourceAbortController = null;
+    }
+  }
+}
+
+async function downloadYoutubeTrackInternal(row, conversionToken, replaceOutputId = '') {
+  checkYoutubeConversionCancelled(conversionToken);
+  const incoming = row || {};
+  const videoId = String(incoming.id || incoming.youtubeId || youtubeVideoIdFromUrl(incoming.sourceUrl) || '').trim();
+  if (!videoId) throw youtubeAudioUnavailable('Не удалось определить видео YouTube Music', 'INVALID_RESULT');
+
+  const id = youtubeTrackId(videoId);
+  const existingRecord = getTrack(id) || await db.get(STORE_TRACKS, id).catch(() => null);
+  let existingBlob = null;
+  try { existingBlob = await db.get(STORE_BLOBS, id); } catch (error) { console.warn(error); }
+  checkYoutubeConversionCancelled(conversionToken);
+
+  const title = String(incoming.title || existingRecord?.title || t('youtubeMusicAudioTitle'));
+  const artist = String(incoming.artist || incoming.uploader || existingRecord?.artist || t('youtubeMusicDefaultArtist'));
+  const originalSourceUrl = String(incoming.originalSourceUrl || incoming.originalSource || incoming.sourceUrl || existingRecord?.originalSourceUrl || existingRecord?.originalSource || existingRecord?.sourceUrl || youtubeWatchUrl(videoId));
+  const originalName = String(incoming.originalName || incoming.title || existingRecord?.originalName || title);
+  const originalThumbnail = String(incoming.originalThumbnail || incoming.originalArtwork || incoming.image || incoming.thumbnail || existingRecord?.originalThumbnail || existingRecord?.originalArtwork || existingRecord?.image || '');
+  const duration = Number(incoming.duration || existingRecord?.duration || 0) || 0;
+  const outputName = safeMp3Name(artist, title);
+  const bitrate = [128, 192, 320].includes(Number(localStorage.getItem('vmp.bitrate')))
+    ? Number(localStorage.getItem('vmp.bitrate'))
+    : 192;
+
+  const baseRecord = existingRecord || {
+    ...createYoutubeRecord({ ...incoming, id: videoId, title, artist, sourceUrl: originalSourceUrl }),
+    id,
+  };
+  const existingOutputRecord = replaceOutputId ? getTrack(replaceOutputId) || await db.get(STORE_TRACKS, replaceOutputId).catch(() => null) : null;
+  const existingOutputBlob = replaceOutputId ? await db.get(STORE_BLOBS, replaceOutputId).catch(() => null) : null;
+  checkYoutubeConversionCancelled(conversionToken);
+
+  let outputBlob = null;
+  {
+    const converter = window.NoipaVideoToMp3Plugin?.convertBlobToMp3;
+    if (typeof converter !== 'function') throw new Error('Модуль конвертации видео в MP3 не загружен');
+
+    let sourceBlob = null;
+    let sourceName = originalName || `${title}.video`;
+    if (existingBlob?.size) {
+      sourceBlob = existingBlob;
+      sourceName = existingRecord?.name || existingRecord?.originalName || sourceName;
+    }
+
+    if (!sourceBlob) {
+      checkYoutubeConversionCancelled(conversionToken);
+      const remoteSource = await fetchYoutubeConversionSource(videoId, youtubeSourceAbortController?.signal);
+      sourceBlob = remoteSource.blob;
+      sourceName = remoteSource.sourceName || sourceName;
+    }
+
+    checkYoutubeConversionCancelled(conversionToken);
+    outputBlob = await converter.call(window.NoipaVideoToMp3Plugin, sourceBlob, bitrate, sourceName);
+    checkYoutubeConversionCancelled(conversionToken);
+    if (!(outputBlob instanceof Blob) || outputBlob.size === 0) throw new Error('Не удалось получить непустой MP3-файл');
+    if (String(outputBlob.type || '').toLowerCase().startsWith('video/')) throw new Error(IS_RU ? 'Получено видео, а не аудио MP3' : 'Received video instead of MP3 audio');
+    if (String(outputBlob.type || '').toLowerCase() !== 'audio/mpeg') {
+      throw new Error(IS_RU ? 'Получено аудио, но не MP3' : 'Received audio, but not MP3');
+    }
+    if (!(await hasMp3BlobSignature(outputBlob))) throw new Error(IS_RU ? 'Движок вернул файл без корректного MP3' : 'The engine returned a file without valid MP3 data');
+  }
+  checkYoutubeConversionCancelled(conversionToken);
+
+  const outputId = replaceOutputId || `mp3-${makeId()}`;
+  const outputRecord = {
+    ...baseRecord,
+    id: outputId,
+    name: outputName,
+    title,
+    artist,
+    type: 'audio/mpeg',
+    size: outputBlob.size,
+    duration,
+    sourceType: 'youtube-music-to-mp3',
+    sourceId: videoId,
+    originalSourceId: videoId,
+    originalType: incoming.originalType || incoming.sourceKind || 'music',
+    sourceKind: incoming.sourceKind || incoming.originalType || 'music',
+    sourceUrl: originalSourceUrl,
+    originalSourceUrl,
+    originalName,
+    originalThumbnail,
+    originalSource: incoming.originalSource || originalSourceUrl,
+    originalArtwork: incoming.originalArtwork || originalThumbnail,
+    image: originalThumbnail || baseRecord.image,
+    youtubeId: videoId,
+    source: 'youtube-music-to-mp3',
+    origin: 'YouTube Music',
+    downloadFormat: 'mp3',
+    outputExtension: '.mp3',
+    outputType: 'audio/mpeg',
+    outputStatus: 'ready',
+    outputValidated: true,
+    mp3: true,
+    bitrate,
+    quality: bitrate,
+    zaycev: false,
+    addedAt: existingOutputRecord?.addedAt || Date.now(),
+  };
+
+  checkYoutubeConversionCancelled(conversionToken);
+  const currentBeforeRender = state.currentId;
+  const originalOutputRecord = replaceOutputId ? existingOutputRecord : null;
+  const originalOutputBlob = replaceOutputId ? existingOutputBlob : null;
+
+  async function restoreCancelledOutput() {
+    try {
+      if (originalOutputRecord) await db.put(STORE_TRACKS, originalOutputRecord);
+      else await db.remove(STORE_TRACKS, outputId);
+      if (originalOutputBlob) await db.put(STORE_BLOBS, originalOutputBlob, outputId);
+      else await db.remove(STORE_BLOBS, outputId);
+      await loadLibrary();
+      if (currentBeforeRender === outputId) renderPlayer(getTrack(currentBeforeRender));
+      else if (currentBeforeRender) renderPlayer(getTrack(currentBeforeRender));
+      renderLibrary();
+    } catch (rollbackError) {
+      console.error(IS_RU ? 'Не удалось восстановить предыдущие данные' : 'Could not restore previous data', rollbackError);
+    }
+  }
+
+  function cancellationError(error) {
+    return error?.code === 'cancelled' || error?.message === 'Извлечение отменено';
+  }
+
+  try {
+    checkYoutubeConversionCancelled(conversionToken);
+    await saveConvertedAudioRecord(outputRecord, outputBlob, replaceOutputId);
+  } catch (error) {
+    if (cancellationError(error)) {
+      await restoreCancelledOutput();
+      throw error;
+    }
+    console.error(IS_RU ? 'Не удалось сохранить YouTube Music MP3' : 'Could not save YouTube Music MP3', error);
+    throw new Error(IS_RU ? 'MP3 готов, но добавить в медиатеку не удалось.' : 'The MP3 is ready, but it could not be added to the library.');
+  }
+
+  try {
+    checkYoutubeConversionCancelled(conversionToken);
+    await loadLibrary();
+    checkYoutubeConversionCancelled(conversionToken);
+    if (currentBeforeRender === id || currentBeforeRender === outputId) renderPlayer(getTrack(currentBeforeRender));
+    renderLibrary();
+    checkYoutubeConversionCancelled(conversionToken);
+    checkYoutubeConversionCancelled(conversionToken);
+    await saveDownloadedFile(outputBlob, outputName, 'youtube');
+    if (!IS_IOS) {
+      setYoutubeState(IS_RU ? 'MP3 добавлен в медиатеку и скачивается.' : 'MP3 added to the library and downloading.', 'success');
+    }
+    // Результат проверен до добавления в медиатеку; исходное видео не сохраняется.
+  } catch (error) {
+    if (cancellationError(error)) {
+      await restoreCancelledOutput();
+      throw error;
+    }
+    throw error;
+  }
+}
+
 /* ================= Удаление ================= */
+
 
 async function removeTrack(id) {
   const track = getTrack(id);
@@ -828,9 +1917,354 @@ async function removeTrack(id) {
   showToast(t('removed'));
 }
 
+async function openYoutube() {
+  youtubeReturnFocus = document.activeElement;
+  youtubeSheet.hidden = false;
+  document.body.classList.add('zaycev-open');
+  youtubeInput.focus();
+}
+
+function closeYoutube() {
+  youtubeSheet.hidden = true;
+  if (!zaycevSheet || zaycevSheet.hidden) document.body.classList.remove('zaycev-open');
+  if (youtubeReturnFocus && typeof youtubeReturnFocus.focus === 'function') youtubeReturnFocus.focus();
+  youtubeReturnFocus = null;
+}
+
+async function openZaycev() {
+  zaycevSheet.hidden = false;
+  document.body.classList.add('zaycev-open');
+  zaycevInput.focus();
+}
+
+function closeZaycev() {
+  zaycevSheet.hidden = true;
+  if (!youtubeSheet || youtubeSheet.hidden) document.body.classList.remove('zaycev-open');
+}
+
+function setZaycevState(message, kind = 'loading') {
+  zaycevState.hidden = false;
+  zaycevState.className = `zaycev-state ${kind}`;
+  zaycevState.textContent = message;
+}
+
+function parseZaycevDuration(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const parts = String(value || '').split(':').map(Number);
+  if (!parts.length || parts.some((part) => !Number.isFinite(part))) return 0;
+  return parts.reduce((total, part) => total * 60 + part, 0);
+}
+
+function normalizeZaycevSearchText(value) {
+  return String(value || '').trim().toLowerCase().replace(/ё/g, 'е');
+}
+
+function zaycevMatchesQuery(row, query) {
+  const needle = normalizeZaycevSearchText(query);
+  if (!needle) return true;
+  return normalizeZaycevSearchText(row.title).includes(needle)
+    || normalizeZaycevSearchText(row.artist).includes(needle);
+}
+
+async function zaycevSearch() {
+  const query = zaycevInput.value.trim();
+  if (!query) {
+    setZaycevState('Введите название песни или исполнителя', 'error');
+    return;
+  }
+
+  setZaycevState('Ищем на Zaycev…');
+  zaycevList.textContent = '';
+
+  try {
+    const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=1&limit=20`;
+    const response = await fetch(searchUrl, { credentials: 'omit' });
+    if (!response.ok) throw new Error('search failed');
+    const data = await response.json();
+
+    const rows = [];
+    const trackIds = data.trackIds || [];
+    const tracksInfo = data.tracksInfo || {};
+    for (const trackId of trackIds) {
+      const info = tracksInfo[String(trackId)];
+      if (!info) continue;
+      rows.push({
+        id: String(trackId),
+        title: info.track || '',
+        artist: info.artistName || '',
+        duration: info.duration ? parseZaycevDuration(info.duration) : 0,
+        bitrate: info.bitrate || 320,
+        size: info.size || 0,
+        image: info.imageWebp || info.imageJpg || '',
+        downloadEnabled: info.downloadEnabled === true,
+      });
+    }
+
+    const matchingRows = rows.filter((row) => zaycevMatchesQuery(row, query));
+
+    if (!matchingRows.length) {
+      setZaycevState('Ничего не найдено', 'empty');
+      return;
+    }
+
+    zaycevList.textContent = '';
+    matchingRows.forEach((row) => {
+      const li = document.createElement('li');
+      li.className = 'zaycev-item';
+
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'zaycev-play';
+      play.textContent = 'Слушать';
+      play.addEventListener('click', () => playZaycevTrack(row));
+
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'zaycev-download';
+      download.textContent = row.downloadEnabled ? 'Скачать' : 'Скачать *';
+      if (!row.downloadEnabled) download.title = 'Полное скачивание требует подписки — будет сохранён фрагмент';
+      download.addEventListener('click', () => downloadZaycevTrack(row));
+
+      const meta = document.createElement('div');
+      meta.className = 'zaycev-meta';
+      const titleEl = document.createElement('button');
+      titleEl.type = 'button';
+      titleEl.className = 'zaycev-title';
+      titleEl.textContent = row.title;
+      titleEl.setAttribute('aria-label', `Открыть и играть ${row.title || 'песню'}`);
+      titleEl.addEventListener('click', () => {
+        closeZaycev();
+        void playZaycevTrack(row);
+      });
+      const artistEl = document.createElement('div');
+      artistEl.className = 'zaycev-artist';
+      artistEl.textContent = row.artist || 'Zaycev';
+      const infoEl = document.createElement('div');
+      infoEl.className = 'zaycev-info';
+      infoEl.textContent = [row.bitrate ? `${row.bitrate} кбит/с` : '', row.size ? `${row.size} МБ` : '', row.duration ? formatTime(row.duration) : ''].filter(Boolean).join(' · ');
+      meta.append(titleEl, artistEl, infoEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'zaycev-item-actions';
+      actions.append(play, download);
+      li.append(actions, meta);
+      zaycevList.appendChild(li);
+    });
+
+    setZaycevState(`Найдено: ${matchingRows.length}`, 'success');
+  } catch {
+    setZaycevState('Не удалось загрузить результаты. Проверьте интернет.', 'error');
+  }
+}
+
+async function fetchZaycevStreamUrl(trackId) {
+  const metaUrl = `https://zaycev.net/api/external/track/filezmeta`;
+  const metaRes = await fetch(metaUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackIds: [trackId], subscription: false }),
+  });
+  if (!metaRes.ok) throw new Error('meta failed');
+  const meta = await metaRes.json();
+  const hash = meta.tracks?.[0]?.streaming;
+  if (!hash) throw new Error('no stream');
+
+  const playUrl = `https://zaycev.net/api/external/track/play/${hash}`;
+  const playRes = await fetch(playUrl);
+  if (!playRes.ok) throw new Error('play failed');
+  const playData = await playRes.json();
+  const audioUrl = playData.url;
+  if (!audioUrl) throw new Error('no url');
+  return audioUrl;
+}
+
+/* Full-file download URL. Uses the `download` hash from filezmeta, which the
+   server exchanges for a direct link to the final CDN MP3. The CDN sends
+   Access-Control-Allow-Origin: *, so the blob can be fetched cross-origin.
+   Falls back to the streaming URL if no separate download hash exists. */
+async function fetchZaycevDownloadUrl(trackId) {
+  const metaUrl = `https://zaycev.net/api/external/track/filezmeta`;
+  const metaRes = await fetch(metaUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trackIds: [trackId], subscription: true }),
+  });
+  if (!metaRes.ok) throw new Error('meta failed');
+  const meta = await metaRes.json();
+  const track = meta.tracks?.[0];
+  const hash = track?.download || track?.streaming;
+  if (!hash) throw new Error('no download');
+
+  if (!track?.download) return fetchZaycevStreamUrl(trackId);
+
+  const dlUrl = `https://zaycev.net/api/external/track/download/${hash}`;
+  const dlRes = await fetch(dlUrl);
+  if (!dlRes.ok) throw new Error('download meta failed');
+  const audioUrl = (await dlRes.text()).trim();
+  if (!audioUrl) throw new Error('no url');
+  return audioUrl;
+}
+
+async function playZaycevTrack(track) {
+  setZaycevState('Загружаем…', 'loading');
+  try {
+    const audioUrl = await fetchZaycevStreamUrl(track.id);
+
+    // Use the URL directly — the CDN sends CORS headers, no blob needed
+    const id = `zaycev-${Date.now()}`;
+    const record = {
+      id,
+      name: `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`,
+      title: track.title,
+      artist: track.artist || 'Zaycev',
+      size: 0,
+      type: 'audio/mpeg',
+      duration: track.duration,
+      addedAt: Date.now(),
+      zaycev: true,
+      zaycevId: track.id,
+      image: track.image || '',
+      sourceUrl: audioUrl,
+    };
+    state.tracks.unshift(record);
+    // Persist the record (not the blob) so the track survives page reload
+    try { await db.put(STORE_TRACKS, record); } catch { /* quota or offline — ok */ }
+    state.queue = [id, ...state.queue];
+    renderLibrary();
+
+    // Set audio src and play directly from the URL
+    audio.src = audioUrl;
+    loadedTrackId = id;
+    state.currentId = id;
+    renderPlayer(record);
+    await audio.play();
+    setZaycevState('Слушаем', 'success');
+  } catch (error) {
+    console.warn('Не удалось прослушать трек', error);
+    const message = t('playbackStartError');
+    setZaycevState(message, 'error');
+    showToast(message);
+  }
+}
+
+/* Detect iPhone/iPad. On iOS, triggering a programmatic download after
+   async work is silently ignored; instead we hand the file to the share
+   sheet ("Save to Files"), which requires a fresh user tap. */
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function anchorSaveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function canShareFile(file) {
+  return Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+}
+
+function renderPendingSave(message, saveFn, source = 'zaycev') {
+  const stateEl = source === 'youtube' ? youtubeState : zaycevState;
+  const setState = source === 'youtube' ? setYoutubeState : setZaycevState;
+  if (!stateEl) return;
+  stateEl.hidden = false;
+  stateEl.className = 'zaycev-state success';
+  stateEl.textContent = '';
+
+  const msg = document.createElement('span');
+  msg.textContent = `${message} `;
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'link-btn';
+  btn.textContent = IS_RU ? 'Сохранить файл' : 'Save file';
+  btn.addEventListener('click', async () => {
+    try {
+      await saveFn();
+    } catch (error) {
+      if (error && error.name === 'AbortError') return; // user cancelled share
+      setState(IS_RU ? 'Не удалось сохранить файл' : 'Could not save file', 'error');
+    }
+  });
+
+  stateEl.append(msg, btn);
+}
+
+function saveDownloadedFile(blob, filename, source = 'zaycev') {
+  if (String(blob?.type || '').toLowerCase().startsWith('video/')) throw new Error('Нужен файл только с аудио, без видео');
+  if (IS_IOS) {
+    const file = new File([blob], filename, { type: blob.type || 'audio/mpeg' });
+    const sheet = source === 'youtube' ? youtubeSheet : zaycevSheet;
+    if (sheet && sheet.hidden) {
+      sheet.hidden = false;
+      document.body.classList.add('zaycev-open');
+    }
+    renderPendingSave(IS_RU ? 'Готово.' : 'Ready.', async () => {
+      if (navigator.share && canShareFile(file)) {
+        await navigator.share({ files: [file], title: filename });
+      } else {
+        anchorSaveBlob(blob, filename);
+      }
+      if (source === 'youtube') setYoutubeState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
+      else setZaycevState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
+    }, source);
+    return;
+  }
+  anchorSaveBlob(blob, filename);
+}
+
+async function downloadZaycevTrack(track) {
+  setZaycevState('Скачиваем…', 'loading');
+  try {
+    const audioUrl = await fetchZaycevDownloadUrl(track.id);
+    const res = await fetch(audioUrl, { credentials: 'omit' });
+    if (!res.ok) throw new Error('audio fetch');
+    const blob = await res.blob();
+
+    // Trigger a download. On iPhone, hand off to the share sheet ("Save to
+    // Files"); programmatic downloads after async work are silently ignored.
+    const downloadName = `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`;
+    saveDownloadedFile(blob, downloadName);
+
+    // Also save to the in-app library for offline listening
+    const id = `zaycev-dl-${Date.now()}`;
+    const record = {
+      id,
+      name: `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`,
+      title: track.title,
+      artist: track.artist || 'Zaycev',
+      size: blob.size,
+      type: blob.type || 'audio/mpeg',
+      duration: track.duration,
+      addedAt: Date.now(),
+      zaycev: true,
+      zaycevId: track.id,
+      image: track.image || '',
+    };
+    state.tracks.unshift(record);
+    state.queue = [id, ...state.queue];
+    try {
+      await db.put(STORE_TRACKS, record);
+      await db.put(STORE_BLOBS, blob, id);
+      renderLibrary();
+      if (!IS_IOS) setZaycevState('Скачано и добавлено в медиатеку', 'success');
+    } catch {
+      renderLibrary();
+      if (!IS_IOS) setZaycevState('Файл сохранён в загрузки', 'success');
+    }
+  } catch {
+    setZaycevState('Не удалось скачать трек', 'error');
+  }
+}
+
 async function clearLibrary() {
   if (!state.tracks.length) return;
-  const confirmed = window.confirm('Удалить всю музыку из медиатеки? Файлы в «Файлах» останутся.');
+  const confirmed = window.confirm(IS_RU ? 'Удалить всю музыку из медиатеки? Файлы в «Файлах» останутся.' : 'Delete all music from the library? Files in the "Files" app will remain.');
   if (!confirmed) return;
 
   resetPlayback();
@@ -839,11 +2273,11 @@ async function clearLibrary() {
     await db.clear(STORE_BLOBS);
   } catch (error) {
     console.error('Не удалось очистить медиатеку', error);
-    showToast('Не удалось очистить медиатеку');
+    showToast(t('removeError'));
   }
   state.queue = [];
   await loadLibrary();
-  showToast('Медиатека очищена');
+  showToast(t('removed'));
 }
 
 /* ================= Режимы ================= */
@@ -953,6 +2387,44 @@ function bindEvents() {
     if (files.length) importFiles(files);
   });
 
+  clearBtn.addEventListener('click', clearLibrary);
+
+  youtubeBtn.addEventListener('click', openYoutube);
+  youtubeClose.addEventListener('click', closeYoutube);
+  youtubeSheet.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeYoutube();
+  });
+  youtubeGo.addEventListener('click', youtubeSearch);
+  youtubeInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') youtubeSearch();
+  });
+
+  chooserClose.addEventListener('click', closeDownloadChooser);
+  chooserCopy.addEventListener('click', async () => {
+    const copied = await copyTextToClipboard(chooserCurrentLink || chooserLink.value);
+    setChooserStatus(copied ? t('chooserCopied') : t('chooserCopyFailed'), copied ? 'success' : 'error');
+  });
+  chooserServices.forEach((button) => {
+    button.addEventListener('click', () => chooseDownloadService(button.dataset.service));
+  });
+  chooserLink.addEventListener('click', () => chooserLink.select());
+  downloadChooser.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeDownloadChooser();
+  });
+
+  zaycevBtn.addEventListener('click', openZaycev);
+  zaycevClose.addEventListener('click', closeZaycev);
+  zaycevGo.addEventListener('click', zaycevSearch);
+  zaycevInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') zaycevSearch();
+  });
+
   list.addEventListener('click', (event) => {
     const removeButton = event.target.closest('.track-del');
     if (removeButton) {
@@ -974,6 +2446,7 @@ function bindEvents() {
   playBtn.addEventListener('click', togglePlay);
   npPlay.addEventListener('click', togglePlay);
   nextBtn.addEventListener('click', playNext);
+  playerActionBtn.addEventListener('click', handlePlayerAction);
   npNext.addEventListener('click', playNext);
   npPrev.addEventListener('click', playPrevious);
   npShuffle.addEventListener('click', toggleShuffle);
@@ -1078,6 +2551,145 @@ function bindEvents() {
     swipeTrackItem = null;
   });
 }
+
+/* ================= Плагины ================= */
+
+function hasMp3Signature(bytes) {
+  if (!bytes || bytes.length < 2) return false;
+  if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  return bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+}
+
+async function hasMp3BlobSignature(blob) {
+  if (!(blob instanceof Blob) || blob.size === 0) return false;
+  try {
+    return hasMp3Signature(new Uint8Array(await blob.slice(0, 3).arrayBuffer()));
+  } catch {
+    return false;
+  }
+}
+
+function safeMp3Name(artist, title) {
+  const cleanComponent = (value) => String(value || '')
+    .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, ' ')
+    .replace(/\.(mp3|m4a|m4b|mp4|m4v|mov|mkv|webm|ogg|oga|opus|aac|wav|flac|avi|mpeg|mpg|wmv|3gp|3g2|aiff|aif|caf)$/i, '')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/g, '')
+    .trim();
+  const artistPart = cleanComponent(artist);
+  const titlePart = cleanComponent(title);
+  const base = `${artistPart || ''} - ${titlePart || ''}`
+    .replace(/^\s*-\s*|\s*-\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180)
+    .replace(/[. ]+$/g, '')
+    .trim() || 'Audio';
+  const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(base);
+  return `${reserved ? `_${base}`.slice(0, 180) : base}.mp3`;
+}
+
+async function saveConvertedAudioRecord(record, blob, replaceOutputId = '') {
+  const replacingInvalidOutput = replaceOutputId === record.id;
+  if (replaceOutputId && !replacingInvalidOutput) throw new Error('Нельзя заменить другую запись');
+
+  const existingTrack = await db.get(STORE_TRACKS, record.id).catch(() => null);
+  const existingBlob = replacingInvalidOutput ? await db.get(STORE_BLOBS, record.id).catch(() => null) : null;
+  if (existingTrack && !replacingInvalidOutput) throw new Error('Запись с таким id уже существует');
+  if (replacingInvalidOutput && !existingTrack) throw new Error('Нечего заменять: записи с таким id нет');
+  if (replacingInvalidOutput && existingTrack) {
+    const trackSource = trackSourceId(existingTrack);
+    const recordSource = trackSourceId(record);
+    if (trackSource && recordSource && trackSource !== recordSource) throw new Error('Нельзя заменить запись другого источника');
+    const existingValid = String(existingTrack.type || '').toLowerCase() === 'audio/mpeg'
+      && String(existingTrack.name || '').toLowerCase().endsWith('.mp3')
+      && existingBlob
+      && existingBlob.size
+      && String(existingBlob.type || '').toLowerCase() === 'audio/mpeg'
+      && await hasMp3BlobSignature(existingBlob);
+    if (existingValid && existingTrack.sourceType === 'youtube-music-to-mp3' && existingTrack.outputStatus !== 'invalid') {
+      throw new Error('Запись с таким id уже содержит корректный MP3');
+    }
+  }
+
+  const database = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction([STORE_TRACKS, STORE_BLOBS], 'readwrite');
+    transaction.oncomplete = () => resolve(record);
+    transaction.onerror = () => reject(transaction.error || new Error('Транзакция не завершена'));
+    transaction.onabort = () => reject(transaction.error || new Error('Транзакция отменена'));
+    try {
+      const tracks = transaction.objectStore(STORE_TRACKS);
+      const blobs = transaction.objectStore(STORE_BLOBS);
+      if (replacingInvalidOutput) {
+        tracks.put(record);
+        blobs.put(blob, record.id);
+      } else {
+        tracks.add(record);
+        blobs.add(blob, record.id);
+      }
+    } catch (error) {
+      transaction.abort();
+      reject(error);
+    }
+  });
+}
+
+async function addConvertedAudio(file, metadata = {}) {
+  if (!(file instanceof Blob) || file.size === 0) {
+    throw new TypeError(IS_RU ? 'Выберите непустой MP3-файл' : 'Choose a non-empty MP3 file');
+  }
+  if (String(file.type || '').toLowerCase().startsWith('video/')) {
+    throw new Error(IS_RU ? 'Нужен файл только с аудио, без видео' : 'Audio-only file required');
+  }
+
+  const head = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+  if (!hasMp3Signature(head)) {
+    throw new Error(IS_RU ? 'Файл не похож на MP3' : 'The file is not a valid MP3');
+  }
+
+  const originalName = String(metadata.originalName || file.name || '').trim();
+  const parsed = parseFileName(originalName || file.name);
+  const title = String(metadata.title || parsed.title || (IS_RU ? 'Аудио' : 'Audio')).trim();
+  const artist = String(metadata.artist || parsed.artist || (IS_RU ? 'Видео' : 'Video')).trim();
+  const safeName = `${artist} - ${title}`
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || (IS_RU ? 'Аудио' : 'Audio');
+  const bitrate = [128, 192, 320].includes(Number(metadata.bitrate)) ? Number(metadata.bitrate) : 192;
+  const duration = Number.isFinite(Number(metadata.duration)) && Number(metadata.duration) > 0
+    ? Number(metadata.duration)
+    : null;
+  const id = `mp3-${makeId()}`;
+  const record = {
+    id,
+    name: `${safeName}.mp3`,
+    title: title || (IS_RU ? 'Аудио' : 'Audio'),
+    artist: artist || (IS_RU ? 'Видео' : 'Video'),
+    size: file.size,
+    type: 'audio/mpeg',
+    duration,
+    addedAt: Date.now(),
+    source: 'video-to-mp3',
+    sourceType: 'video-to-mp3',
+    originalName,
+    bitrate,
+  };
+
+  await saveConvertedAudioRecord(record, file);
+  await loadLibrary();
+  return record;
+}
+
+window.NoipaMusicPluginApi = Object.freeze({
+  version: 1,
+  addConvertedAudio,
+  cancelRemoteConversion: cancelYoutubeConversion,
+  showToast,
+  formatTime,
+  formatSize,
+  getLanguage: () => (IS_RU ? 'ru' : 'en'),
+});
 
 /* ================= Запуск ================= */
 

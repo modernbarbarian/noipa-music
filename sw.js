@@ -1,7 +1,7 @@
 /* Кэш оболочки приложения. Музыка хранится отдельно — в IndexedDB,
    поэтому service worker её не кэширует.
    После изменения файлов поднимите версию, иначе iPhone покажет старую. */
-const CACHE = 'music-player-v12';
+const CACHE = 'music-player-v29';
 
 const ASSETS = [
   './',
@@ -12,7 +12,10 @@ const ASSETS = [
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-512-maskable.png'
+  './icons/icon-512-maskable.png',
+  './plugins/video-to-mp3/plugin.css',
+  './plugins/video-to-mp3/plugin.js',
+  './plugins/video-to-mp3/manifest.json'
 ];
 
 self.addEventListener('install', (event) => {
