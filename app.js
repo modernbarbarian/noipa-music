@@ -1403,9 +1403,9 @@ function renderYoutubeTracks(rows) {
           await downloadYoutubeTrack(row);
           setYoutubeState(IS_RU ? 'MP3 добавлен в медиатеку' : 'MP3 added to library', 'success');
         } catch (error) {
-          console.warn('YouTube download failed, opening fallback chooser', error);
-          showToast(IS_RU ? 'Не удалось скачать через сервис' : 'Could not download via service', 3000);
-          openDownloadChooser(row.sourceUrl || '', row.title);
+          console.warn('YouTube download failed', error);
+          showToast(IS_RU ? 'Не удалось скачать трек' : 'Could not download the track', 4000);
+          setYoutubeState(IS_RU ? 'Ошибка' : 'Error', 'error');
         }
       } else {
         openDownloadChooser(row.sourceUrl || '', row.title);
