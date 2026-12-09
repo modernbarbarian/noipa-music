@@ -122,13 +122,6 @@ const T = {
     youtubeAudioSearchHint: 'Название песни, трек или исполнитель',
     youtubeAudioSearchEmpty: 'Подходящих песен не найдено',
     youtubeAudioNothingFound: 'Ничего не найдено',
-    chooserTitle: 'Куда скачать?',
-    chooserSubtitle: 'Выберите сайт для скачивания «{t}»',
-    chooserCopy: 'Копировать',
-    chooserCopied: 'Ссылка скопирована',
-    chooserCopyFailed: 'Не удалось скопировать — выделите ссылку и скопируйте вручную',
-    chooserOpen: 'Открыть {s}',
-    chooserNote: 'Ссылка копируется в буфер обмена. Вставьте её на выбранном сайте и нажмите «Скачать» — файл сохранится на устройство.',
     adding: 'Добавляем {i} из {n}',
     ariaPlayTrack: 'Играть: {t}',
     ariaRemoveTrack: 'Удалить: {t}',
@@ -187,13 +180,6 @@ const T = {
     youtubeAudioSearchHint: 'Song, track or artist',
     youtubeAudioSearchEmpty: 'No matching songs found',
     youtubeAudioNothingFound: 'Nothing found',
-    chooserTitle: 'Where to download?',
-    chooserSubtitle: 'Choose a site to download "{t}"',
-    chooserCopy: 'Copy',
-    chooserCopied: 'Link copied',
-    chooserCopyFailed: 'Could not copy — select the link and copy it manually',
-    chooserOpen: 'Open {s}',
-    chooserNote: 'The link is copied to the clipboard. Paste it on the selected site and press "Download" — the file will be saved to your device.',
     adding: 'Adding {i} of {n}',
     ariaPlayTrack: 'Play: {t}',
     ariaRemoveTrack: 'Delete: {t}',
@@ -278,15 +264,6 @@ const youtubeInput = document.getElementById('youtubeInput');
 const youtubeGo = document.getElementById('youtubeGo');
 const youtubeState = document.getElementById('youtubeState');
 const youtubeList = document.getElementById('youtubeList');
-const downloadChooser = document.getElementById('downloadChooser');
-const chooserClose = document.getElementById('chooserClose');
-const chooserTitle = document.getElementById('chooserTitle');
-const chooserSubtitle = document.getElementById('chooserSubtitle');
-const chooserLink = document.getElementById('chooserLink');
-const chooserCopy = document.getElementById('chooserCopy');
-const chooserStatus = document.getElementById('chooserStatus');
-const chooserNote = document.querySelector('.chooser-note');
-const chooserServices = Array.from(document.querySelectorAll('.chooser-service'));
 const zaycevBtn = document.getElementById('zaycevBtn');
 const zaycevSheet = document.getElementById('zaycevSheet');
 const zaycevClose = document.getElementById('zaycevClose');
@@ -1394,7 +1371,7 @@ function renderYoutubeTracks(rows) {
     titleEl.type = 'button';
     titleEl.className = 'zaycev-title';
     titleEl.textContent = row.title;
-    titleEl.setAttribute('aria-label', t('chooserOpen', { s: row.title || 'video' }));
+    titleEl.setAttribute('aria-label', IS_RU ? `Скачать: ${row.title || ''}` : `Download: ${row.title || ''}`);
     titleEl.addEventListener('click', async () => {
       const videoId = row.youtubeId || youtubeVideoIdFromUrl(row.sourceUrl || '');
       if (videoId) {
@@ -1408,7 +1385,7 @@ function renderYoutubeTracks(rows) {
           setYoutubeState(IS_RU ? 'Ошибка' : 'Error', 'error');
         }
       } else {
-        openDownloadChooser(row.sourceUrl || '', row.title);
+        showToast(IS_RU ? 'Не удалось определить трек' : 'Could not determine the track', 4000);
       }
     });
     const artistEl = document.createElement('div');
@@ -1604,104 +1581,6 @@ async function findValidSavedYoutubeMusicOutput(videoId) {
     return track;
   }
   return null;
-}
-
-const DOWNLOAD_SERVICES = {
-  ytdlp: { label: 'ytdlp.online', url: 'https://ytdlp.online/' },
-  cobalt: { label: 'cobalt.tools', url: 'https://cobalt.tools/' },
-};
-let chooserReturnFocus = null;
-let chooserCurrentLink = '';
-
-function openDownloadChooser(link, title) {
-  chooserCurrentLink = String(link || '');
-  if (!chooserCurrentLink) {
-    showToast(t('youtubeVideoUnavailable'), 4000);
-    return;
-  }
-  chooserReturnFocus = document.activeElement;
-  chooserLink.value = chooserCurrentLink;
-  chooserTitle.textContent = t('chooserTitle');
-  chooserSubtitle.textContent = t('chooserSubtitle', { t: title || t('noTitle') });
-  chooserCopy.textContent = t('chooserCopy');
-  if (chooserNote) chooserNote.textContent = t('chooserNote');
-  chooserStatus.hidden = true;
-  chooserStatus.className = 'chooser-status';
-  chooserStatus.textContent = '';
-  downloadChooser.hidden = false;
-  document.body.classList.add('zaycev-open');
-  downloadChooser.querySelector('.chooser-service')?.focus();
-}
-
-function closeDownloadChooser() {
-  downloadChooser.hidden = true;
-  if ((!youtubeSheet || youtubeSheet.hidden) && (!zaycevSheet || zaycevSheet.hidden)) {
-    document.body.classList.remove('zaycev-open');
-  }
-  if (chooserReturnFocus && typeof chooserReturnFocus.focus === 'function') chooserReturnFocus.focus();
-  chooserReturnFocus = null;
-}
-
-async function copyTextToClipboard(value) {
-  const text = String(value || '');
-  if (!text) return false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch (error) {
-    console.warn('Clipboard API failed, trying fallback', error);
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch (error) {
-    console.warn('Clipboard fallback failed', error);
-    return false;
-  }
-}
-
-function setChooserStatus(message, kind = '') {
-  chooserStatus.hidden = !message;
-  chooserStatus.className = `chooser-status${kind ? ` ${kind}` : ''}`;
-  chooserStatus.textContent = message || '';
-}
-
-async function chooseDownloadService(serviceId, event) {
-  const service = DOWNLOAD_SERVICES[serviceId];
-  if (!service) {
-    event?.preventDefault();
-    return;
-  }
-  const link = chooserCurrentLink || chooserLink.value.trim();
-  if (!link) {
-    event?.preventDefault();
-    setChooserStatus(IS_RU ? 'Не удалось определить ссылку на песню' : 'Could not determine the song link', 'error');
-    return;
-  }
-
-  // The service is a native target="_blank" link, so the browser opens it as a
-  // normal user-initiated navigation. Start the clipboard write before that
-  // navigation and await it afterwards; a native link is not treated as a
-  // scripted popup, which avoids popup blockers (especially iOS Safari).
-  const copyPromise = copyTextToClipboard(link);
-  const copied = await copyPromise;
-
-  if (copied) {
-    setChooserStatus(t('chooserCopied'), 'success');
-    showToast(t('chooserCopied'));
-  } else {
-    setChooserStatus(t('chooserCopyFailed'), 'error');
-  }
 }
 
 async function downloadYoutubeTrack(row, replaceOutputId = '') {
@@ -2409,22 +2288,6 @@ function bindEvents() {
   youtubeGo.addEventListener('click', youtubeSearch);
   youtubeInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') youtubeSearch();
-  });
-
-  chooserClose.addEventListener('click', closeDownloadChooser);
-  chooserCopy.addEventListener('click', async () => {
-    const copied = await copyTextToClipboard(chooserCurrentLink || chooserLink.value);
-    setChooserStatus(copied ? t('chooserCopied') : t('chooserCopyFailed'), copied ? 'success' : 'error');
-  });
-  chooserServices.forEach((button) => {
-    button.addEventListener('click', (event) => chooseDownloadService(button.dataset.service, event));
-  });
-  chooserLink.addEventListener('click', () => chooserLink.select());
-  downloadChooser.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    closeDownloadChooser();
   });
 
   zaycevBtn.addEventListener('click', openZaycev);
