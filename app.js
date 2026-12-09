@@ -1105,6 +1105,9 @@ async function handlePlayerAction() {
 
 const REMOTE_SOURCE_MAX_SIZE = 300 * 1024 * 1024;
 const YOUTUBE_API_BASES = [
+  // Cloudflare Worker (прокси-обёртка над Piped API)
+  'https://noipa-audio-proxy.tuktarev99danil.workers.dev',
+  // Fallback: Piped API mirrors
   'https://pipedapi.ducks.party',
   'https://api.piped.private.coffee',
   'https://pipedapi.kavin.rocks',
