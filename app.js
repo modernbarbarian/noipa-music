@@ -1396,9 +1396,15 @@ function renderYoutubeTracks(rows) {
     titleEl.textContent = row.title;
     titleEl.setAttribute('aria-label', t('chooserOpen', { s: row.title || 'video' }));
     titleEl.addEventListener('click', () => {
-      const link = row.sourceUrl || (row.youtubeId ? youtubeWatchUrl(row.youtubeId) : '');
-      closeYoutube();
-      openDownloadChooser(link, row.title);
+      const videoId = row.youtubeId || youtubeVideoIdFromUrl(row.sourceUrl || '');
+      if (videoId) {
+        closeYoutube();
+        downloadYoutubeTrack(row);
+      } else {
+        const link = row.sourceUrl || '';
+        closeYoutube();
+        openDownloadChooser(link, row.title);
+      }
     });
     const artistEl = document.createElement('div');
     artistEl.className = 'zaycev-artist';
