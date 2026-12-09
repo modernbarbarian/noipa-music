@@ -1395,15 +1395,20 @@ function renderYoutubeTracks(rows) {
     titleEl.className = 'zaycev-title';
     titleEl.textContent = row.title;
     titleEl.setAttribute('aria-label', t('chooserOpen', { s: row.title || 'video' }));
-    titleEl.addEventListener('click', () => {
+    titleEl.addEventListener('click', async () => {
       const videoId = row.youtubeId || youtubeVideoIdFromUrl(row.sourceUrl || '');
       if (videoId) {
-        closeYoutube();
-        downloadYoutubeTrack(row);
+        setYoutubeState(IS_RU ? 'Скачиваем…' : 'Downloading…', 'loading');
+        try {
+          await downloadYoutubeTrack(row);
+          setYoutubeState(IS_RU ? 'MP3 добавлен в медиатеку' : 'MP3 added to library', 'success');
+        } catch (error) {
+          console.warn('YouTube download failed, opening fallback chooser', error);
+          showToast(IS_RU ? 'Не удалось скачать через сервис' : 'Could not download via service', 3000);
+          openDownloadChooser(row.sourceUrl || '', row.title);
+        }
       } else {
-        const link = row.sourceUrl || '';
-        closeYoutube();
-        openDownloadChooser(link, row.title);
+        openDownloadChooser(row.sourceUrl || '', row.title);
       }
     });
     const artistEl = document.createElement('div');
