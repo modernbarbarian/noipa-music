@@ -257,12 +257,6 @@ const progressText = document.getElementById('progressText');
 const clearBtn = document.getElementById('clearBtn');
 const addBtn = document.getElementById('addBtn');
 const addBtn2 = document.getElementById('addBtn2');
-const playlistBtn = document.getElementById('playlistBtn');
-const playlistSheet = document.getElementById('playlistSheet');
-const playlistClose = document.getElementById('playlistClose');
-const playlistText = document.getElementById('playlistText');
-const playlistImportBtn = document.getElementById('playlistImportBtn');
-const playlistState = document.getElementById('playlistState');
 
 const uniBtn = document.getElementById('uniBtn');
 const uniSheet = document.getElementById('uniSheet');
@@ -2111,27 +2105,6 @@ async function importPlaylistMetadata(text) {
   showToast(IS_RU ? `Добавлено треков: ${added}` : `Added tracks: ${added}`);
 }
 
-function openPlaylist() {
-  if (!playlistSheet) return;
-  playlistSheet.hidden = false;
-  document.body.classList.add('zaycev-open');
-  playlistText.focus();
-  playlistState.hidden = true;
-}
-
-function closePlaylist() {
-  if (!playlistSheet) return;
-  playlistSheet.hidden = true;
-  if (!uniSheet || uniSheet.hidden) document.body.classList.remove('zaycev-open');
-}
-
-function handlePlaylistImport() {
-  const text = playlistText.value;
-  importPlaylistMetadata(text).then(() => {
-    closePlaylist();
-  });
-}
-
 /* ================= Универсальный поиск и скачивание =================
    Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp.
    Результаты дедуплицируются по исполнителю+названию; скачивается
@@ -2143,11 +2116,13 @@ const UNI_STATE = {
 };
 
 const UNI_SOURCES = [
-  { name: 'YouTube', search: searchYouTubeUnified, qualityKbps: 256 },
   { name: 'Internet Archive', search: searchInternetArchive, qualityKbps: 192 },
   { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
   { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
   { name: 'Bandcamp', search: searchBandcamp, qualityKbps: 128 },
+  { name: 'MusicBrainz', search: searchMusicBrainz, qualityKbps: 0 },
+  { name: 'Jamendo', search: searchJamendo, qualityKbps: 128 },
+  { name: 'Free Music Archive', search: searchFreeMusicArchive, qualityKbps: 128 },
 ];
 
 function setUniState(message, kind = 'loading') {
@@ -2169,7 +2144,7 @@ function openUni() {
 function closeUni() {
   if (!uniSheet) return;
   uniSheet.hidden = true;
-  if (!playlistSheet || playlistSheet.hidden) document.body.classList.remove('zaycev-open');
+  document.body.classList.remove('zaycev-open');
 }
 
 function normalizeUniKey(artist, title) {
@@ -2373,7 +2348,83 @@ async function searchBandcamp(query) {
   }
 }
 
-/* ---------- Универсальный поиск с дедупликацией ---------- */
+/* ---------- MusicBrainz (open metadata database) ---------- */
+
+async function searchMusicBrainz(query) {
+  try {
+    const url = `https://musicbrainz.org/ws/2/track?query=${encodeURIComponent(query)}&limit=10&fmt=json`;
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.tracks || []).map((track) => ({
+      id: `mb-${track.id}`,
+      source: 'MusicBrainz',
+      sourceId: track.id,
+      title: track.title || '',
+      artist: track.artist?.name || track['artist-credit']?.join(' & ') || '',
+      duration: 0,
+      qualityKbps: 0,
+      downloadUrl: '',
+      thumbnail: '',
+      note: 'Метаданные только — скачивание через другие источники',
+    })).filter((row) => row.title);
+  } catch (error) {
+    console.warn('MusicBrainz search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Jamendo (free music API, no key needed for public search) ---------- */
+
+async function searchJamendo(query) {
+  try {
+    const url = `https://api.jamendo.com/v3.0/tracks?client_id=000000&limit=10&format=json&search=${encodeURIComponent(query)}`;
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.results || []).map((track) => ({
+      id: `jamendo-${track.id}`,
+      source: 'Jamendo',
+      sourceId: String(track.id),
+      title: track.title || '',
+      artist: track.artist_name || '',
+      duration: Number(track.duration) || 0,
+      qualityKbps: 128,
+      downloadUrl: track.audio_128k_mp3 || track.audio_96k_mp3 || '',
+      thumbnail: track.image || '',
+    })).filter((row) => row.title && row.downloadUrl);
+  } catch (error) {
+    console.warn('Jamendo search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Free Music Archive (old but still works for some tracks) ---------- */
+
+async function searchFreeMusicArchive(query) {
+  try {
+    const url = `https://api.freemusicarchive.com/v1/track/?key=public&search=${encodeURIComponent(query)}&limit=10`;
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.tracks || []).map((track) => ({
+      id: `fma-${track.id}`,
+      source: 'Free Music Archive',
+      sourceId: String(track.id),
+      title: track.title || '',
+      artist: track.artist || '',
+      duration: 0,
+      qualityKbps: 128,
+      downloadUrl: track.mp3_128kbps || track.mp3_320kbps || '',
+      thumbnail: track.image || '',
+    })).filter((row) => row.title && row.downloadUrl);
+  } catch (error) {
+    console.warn('Free Music Archive search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Universal search with deduplication ---------- */
 
 async function unifiedSearch(query) {
   if (!query.trim()) return [];
@@ -2572,14 +2623,6 @@ async function downloadUniTrack(track) {
 }
 
 async function fetchUniAudioUrl(track, signal = null) {
-  // YouTube: используем существующее получение ссылки на аудио
-  if (track.youtubeId) {
-    try {
-      return await fetchYoutubeStreamUrl(track.youtubeId);
-    } catch (error) {
-      console.warn('YouTube stream URL failed:', error);
-    }
-  }
   // Zaycev: используем существующий получение ссылки на скачивание
   if (track.zaycevTrackId) {
     try {
@@ -2588,10 +2631,9 @@ async function fetchUniAudioUrl(track, signal = null) {
       console.warn('Zaycev download URL failed:', error);
     }
   }
-  // Прямая ссылка на скачивание (Internet Archive и др.)
+  // Прямая ссылка на скачивание (Internet Archive, Jamendo, FMA и др.)
   if (track.downloadUrl) {
     try {
-      // Проверяем, что ссылка доступна (HEAD или GET с диапазоном)
       const res = await fetch(track.downloadUrl, { method: 'HEAD', credentials: 'omit', signal });
       if (res.ok) return track.downloadUrl;
     } catch {
@@ -2751,16 +2793,6 @@ function bindEvents() {
   uniGo.addEventListener('click', () => unifiedSearch(uniInput.value));
   uniInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') unifiedSearch(uniInput.value);
-  });
-
-  playlistBtn.addEventListener('click', openPlaylist);
-  playlistClose.addEventListener('click', closePlaylist);
-  playlistImportBtn.addEventListener('click', handlePlaylistImport);
-  playlistSheet.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    closePlaylist();
   });
 
   list.addEventListener('click', (event) => {

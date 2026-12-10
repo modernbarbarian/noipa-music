@@ -41,13 +41,7 @@
             <path d="M19 7l2-1"></path>
           </svg>
         </button>
-        <button class="playlist-btn" id="playlistBtn" type="button" aria-label="Импорт плейлиста Яндекса" title="Импорт метаданных плейлиста Яндекса">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <path d="M12 6v12M5 12l7 4 7-4"></path>
-          </svg>
-        </button>
-        <button class="uni-btn" id="uniBtn" type="button" aria-label="Универсальный поиск и скачивание" title="Поиск и скачивание: YouTube, Zaycev, Internet Archive, SoundCloud, Bandcamp">
+        <button class="uni-btn" id="uniBtn" type="button" aria-label="Поиск и скачивание (Zaycev, Internet Archive, SoundCloud, Bandcamp)" title="Поиск и скачивание: Zaycev, Internet Archive, SoundCloud, Bandcamp">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <path d="M12 6v12M6 12h12"></path>
@@ -220,34 +214,9 @@
     <span id="progressText">Добавляем…</span>
   </div>
 
-  <section class="zaycev-sheet" id="playlistSheet" hidden aria-label="Импорт плейлиста Яндекса">
+  <section class="zaycev-sheet" id="uniSheet" hidden aria-label="Поиск и скачивание">
     <div class="zaycev-sheet-header">
-      <h2>Импорт плейлиста Яндекса</h2>
-      <button class="zaycev-close" id="playlistClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
-      </button>
-    </div>
-
-    <div class="playlist-import">
-      <p class="playlist-import-hint">
-        Импортируйте метаданные треков из Яндекс Музыки через сторонние сервисы
-        (Soundiiz, TuneMyMusic и т.п.). Вставьте JSON, CSV или список
-        «Исполнитель - Название» ниже.
-      </p>
-      <textarea id="playlistText" rows="8"
-        placeholder='{"title":"Трек","artist":"Исполнитель","album":"Альбом","durationMs":240000}&#10;или&#10;Исполнитель - Название трека&#10;Исполнитель2 - Название2&#10;или&#10;artist,title,album,duration'></textarea>
-      <div class="playlist-import-actions">
-        <button class="primary-btn" id="playlistImportBtn" type="button">Импортировать</button>
-      </div>
-      <div class="zaycev-state" id="playlistState" hidden></div>
-    </div>
-  </section>
-
-  <section class="zaycev-sheet" id="uniSheet" hidden aria-label="Универсальный поиск и скачивание">
-    <div class="zaycev-sheet-header">
-      <h2>Универсальный поиск и скачивание</h2>
+      <h2>Поиск и скачивание</h2>
       <button class="zaycev-close" id="uniClose" type="button" aria-label="Закрыть">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M6 6l12 12M18 6L6 18"></path>
@@ -256,7 +225,7 @@
     </div>
 
     <div class="zaycev-search">
-      <input id="uniInput" type="search" placeholder="Поиск треков (YouTube, Zaycev, Internet Archive, SoundCloud, Bandcamp)" autocomplete="off" spellcheck="false">
+      <input id="uniInput" type="search" placeholder="Поиск треков (Zaycev, Internet Archive, SoundCloud, Bandcamp)" autocomplete="off" spellcheck="false">
       <button class="primary-btn" id="uniGo" type="button">Искать</button>
     </div>
 
