@@ -23,45 +23,6 @@ let youtubeConversionToken = 0;
 let youtubeSourceAbortController = null;
 const youtubeDownloadsInFlight = new Map();
 
-/* ================= Яндекс Музыка (сессия) =================
-   Токен хранится только в сессии переменной — не сохраняется в IndexedDB/localStorage
-   (принцип 3 constitutions). Перед использованием задайте YANDEX_CLIENT_ID
-   (зарегистрируйте OAuth-приложение на oauth.yandex.ru) и YANDEX_WORKER_URL
-   (Cloudflare Worker с эндпоинтами /yandex/*). */
-const YANDEX_CLIENT_ID = ''; // <-- client ID вашего Яндекс OAuth-приложения
-const YANDEX_WORKER_URL = ''; // <-- URL Cloudflare Worker, например https://noipa-music.yandex-proxy.workers.dev
-let yandexToken = '';
-let yandexLogin = '';
-let yandexDownloadsInFlight = new Map();
-let yandexDownloadAbortControllers = new Map();
-
-// OAuth-ответ Яндекса возвращается во всплывающем окне на этот же URL с token в hash.
-// Доставляем токен в opener и закрываем popup, не давая init() выполниться во popup.
-let __yandexOAuthCallback = false;
-(function handleYandexOAuthCallback() {
-  try {
-    const hash = location.hash || '';
-    if (!hash.includes('access_token=') || !window.opener) return;
-    const params = new URLSearchParams(hash.replace(/^#/, ''));
-    const token = params.get('access_token');
-    if (!token) return;
-    __yandexOAuthCallback = true;
-    let retries = 0;
-    const tryDeliver = () => {
-      if (window.opener && typeof window.opener.yandexAuthComplete === 'function') {
-        window.opener.yandexAuthComplete(token);
-        window.close();
-      } else if (retries++ < 50) {
-        setTimeout(tryDeliver, 100);
-      } else {
-        window.close();
-      }
-    };
-    tryDeliver();
-  } catch (e) {
-    // popup просто закроется
-  }
-})();
 function openDB() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
@@ -311,13 +272,12 @@ const zaycevGo = document.getElementById('zaycevGo');
 const zaycevState = document.getElementById('zaycevState');
 const zaycevList = document.getElementById('zaycevList');
 
-const yandexBtn = document.getElementById('yandexBtn');
-const yandexSheet = document.getElementById('yandexSheet');
-const yandexClose = document.getElementById('yandexClose');
-const yandexInput = document.getElementById('yandexInput');
-const yandexGo = document.getElementById('yandexGo');
-const yandexState = document.getElementById('yandexState');
-const yandexList = document.getElementById('yandexList');
+const playlistBtn = document.getElementById('playlistBtn');
+const playlistSheet = document.getElementById('playlistSheet');
+const playlistClose = document.getElementById('playlistClose');
+const playlistText = document.getElementById('playlistText');
+const playlistImportBtn = document.getElementById('playlistImportBtn');
+const playlistState = document.getElementById('playlistState');
 
 const uniBtn = document.getElementById('uniBtn');
 const uniSheet = document.getElementById('uniSheet');
@@ -2112,8 +2072,8 @@ function canShareFile(file) {
 }
 
 function renderPendingSave(message, saveFn, source = 'zaycev') {
-  const stateEl = source === 'youtube' ? youtubeState : source === 'yandex' ? yandexState : zaycevState;
-  const setState = source === 'youtube' ? setYoutubeState : source === 'yandex' ? setYandexState : setZaycevState;
+  const stateEl = source === 'youtube' ? youtubeState : zaycevState;
+  const setState = source === 'youtube' ? setYoutubeState : setZaycevState;
   if (!stateEl) return;
   stateEl.hidden = false;
   stateEl.className = 'zaycev-state success';
@@ -2142,7 +2102,7 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
   if (String(blob?.type || '').toLowerCase().startsWith('video/')) throw new Error('Нужен файл только с аудио, без видео');
   if (IS_IOS) {
     const file = new File([blob], filename, { type: blob.type || 'audio/mpeg' });
-    const sheet = source === 'youtube' ? youtubeSheet : source === 'yandex' ? yandexSheet : zaycevSheet;
+    const sheet = source === 'youtube' ? youtubeSheet : zaycevSheet;
     if (sheet && sheet.hidden) {
       sheet.hidden = false;
       document.body.classList.add('zaycev-open');
@@ -2154,7 +2114,6 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
         anchorSaveBlob(blob, filename);
       }
       if (source === 'youtube') setYoutubeState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
-      else if (source === 'yandex') setYandexState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
       else setZaycevState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
     }, source);
     return;
@@ -2206,366 +2165,123 @@ async function downloadZaycevTrack(track) {
   }
 }
 
-/* ================= Яндекс Музыка =================
-   Перенос медиатеки из Яндекс Музыки со скачиванием в локальную медиатеку.
-   Подключение: встроенный OAuth 2.0 (пople). Токен только в сессии.
-   Скачивание: через Cloudflare Worker (/yandex/*),最高 битрейт до 320 кбит/с. */
+/* ================= Импорт метаданных плейлиста Яндекса =================
+   Перенос только метаданных треков (имя, исполнитель, альбом, длительность)
+   из Яндекс Музыки через сторонние сервисы без API.
+   Поддержка форматов: JSON, CSV, список "Исполнитель - Название" по одной строке. */
 
-function setYandexState(message, kind = 'loading') {
-  if (!yandexState) return;
-  yandexState.hidden = false;
-  yandexState.className = `zaycev-state ${kind}`;
-  yandexState.textContent = message;
-}
+function parsePlaylistMetadata(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return [];
+  const lines = trimmed.split(/\n/).map((l) => l.trim()).filter(Boolean);
 
-function openYandex() {
-  if (!yandexSheet) return;
-  yandexSheet.hidden = false;
-  document.body.classList.add('zaycev-open');
-  yandexInput.focus();
-  if (!yandexToken) {
-    setYandexState('Войдите в Яндекс, чтобы перенести медиатеку');
-    yandexList.innerHTML = '';
+  // Пытаемся распознать JSON
+  if (lines.length === 1 && (trimmed.startsWith('[') || trimmed.startsWith('{'))) {
+    try {
+      const data = JSON.parse(trimmed);
+      const arr = Array.isArray(data) ? data : [data];
+      return arr.map((item) => {
+        const artist = item.artist || item.artists?.[0] || item.artistName || item.username || '';
+        const title = item.title || item.name || item.trackName || '';
+        const album = item.album || item.albumName || '';
+        const durationSec = item.duration ? Math.round(item.duration / 1000) : (item.durationSec || 0);
+        const image = item.coverUrl || item.image || item.artworkUrl1200 || '';
+        return { artist, title, album, durationSec, image };
+      }).filter((t) => t.title || t.artist);
+    } catch (e) {
+      /* не JSON — дальше по строкам */
+    }
   }
-}
 
-function closeYandex() {
-  if (!yandexSheet) return;
-  yandexSheet.hidden = true;
-  if (!youtubeSheet || youtubeSheet.hidden) {
-    if (!zaycevSheet || zaycevSheet.hidden) document.body.classList.remove('zaycev-open');
+  // CSV: "artist,title,album,duration" или "artist;title;album;duration"
+  const firstLine = lines[0] || '';
+  const csvDelim = firstLine.includes(';') && !firstLine.includes(',') ? ';' : (firstLine.includes('|') && !firstLine.includes(',') ? '|' : ',');
+  const looksLikeCsv = lines.every((l) => l.includes(csvDelim) && csvDelim !== ',' || csvDelim !== ',');
+  if (looksLikeCsv) {
+    return lines.map((line) => {
+      const parts = line.split(csvDelim).map((p) => p.trim().replace(/^"|"$/g, ''));
+      const artist = parts[0] || '';
+      const title = parts[1] || '';
+      const album = parts[2] || '';
+      const durationSec = parts[3] ? (parts[3].includes(':') ? Math.round(timeToSeconds(parts[3])) : Number(parts[3]) || 0) : 0;
+      return { artist, title, album, durationSec, image: '' };
+    }).filter((t) => t.title || t.artist);
   }
+
+  // Обычный список: "Исполнитель - Название" или "Исполнитель: Название"
+  return lines.map((line) => {
+    const m = line.match(/^(.+?)(?:\s*[-–—:]\s*)(.+)$/);
+    if (m) {
+      return { artist: m[1].trim(), title: m[2].trim(), album: '', durationSec: 0, image: '' };
+    }
+    return { artist: '', title: line, album: '', durationSec: 0, image: '' };
+  }).filter((t) => t.title);
 }
 
-async function yandexConnect() {
-  if (!YANDEX_CLIENT_ID) {
-    setYandexState('Не задан YANDEX_CLIENT_ID в app.js. Зарегистрируйте OAuth-приложение на oauth.yandex.ru', 'error');
-    return;
-  }
-  const redirectUri = window.location.origin;
-  const scope = 'login:music';
-  const authorizeUrl =
-    `https://oauth.yandex.ru/authorize?response_type=token` +
-    `&client_id=${encodeURIComponent(YANDEX_CLIENT_ID)}` +
-    `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-    `&scope=${encodeURIComponent(scope)}`;
-  const popup = window.open(authorizeUrl, 'yandex-oauth', 'width=520,height=620');
-  if (!popup) {
-    setYandexState('Браузер заблокировал всплывающее окно входа', 'error');
-    return;
-  }
-  setYandexState('Вход в Яндекс…');
+function timeToSeconds(str) {
+  const parts = String(str).split(':').map(Number);
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return parts[0] || 0;
 }
 
-function yandexAuthComplete(token) {
-  yandexToken = token;
-  setYandexState('Получаем профиль…');
-  yandexFetch('/yandex/me').then((data) => {
-    yandexLogin = data.account?.login || '';
-    setYandexState(`Вход как ${yandexLogin || yandexLogin}`, 'success');
-    yandexGo.textContent = IS_RU ? 'Обновить плейлисты' : 'Refresh playlists';
-    yandexLoadPlaylists();
-  }).catch((err) => {
-    setYandexState(err.message || 'Не удалось получить профиль Яндекс', 'error');
-  });
-}
-
-// ---------- Запросы к Яндекс Музыке через Cloudflare Worker ----------
-
-async function yandexFetch(path, signal) {
-  const base = YANDEX_WORKER_URL || window.location.origin;
-  const res = await fetch(`${base}${path}`, {
-    headers: { 'X-Yandex-Token': yandexToken },
-    credentials: 'omit',
-    ...(signal ? { signal } : {}),
-  });
-  if (res.status === 401) throw new Error('Токен недействителен. Войдите заново.');
-  if (!res.ok) throw new Error(`Ошибка ${res.status}`);
-  return res.json();
-}
-
-async function fetchYandexAudio(downloadUrl, signal) {
-  if (YANDEX_WORKER_URL) {
-    const res = await fetch(`${YANDEX_WORKER_URL}/proxy-audio?url=${encodeURIComponent(downloadUrl)}`, {
-      credentials: 'omit',
-      ...(signal ? { signal } : {}),
-    });
-    if (!res.ok) throw new Error('прокси аудио');
-    return res.blob();
-  }
-  const res = await fetch(downloadUrl, { credentials: 'omit', ...(signal ? { signal } : {}) });
-  if (!res.ok) throw new Error('загрузка аудио');
-  return res.blob();
-}
-
-// ---------- Плейлисты ----------
-
-async function yandexLoadPlaylists() {
-  setYandexState('Загружаем плейлисты…');
-  try {
-    const data = await yandexFetch('/yandex/playlists');
-    renderYandexPlaylists(data.playlists || []);
-  } catch (err) {
-    setYandexState(err.message || 'Не удалось загрузить плейлисты', 'error');
-  }
-}
-
-function renderYandexPlaylists(playlists) {
-  yandexList.innerHTML = '';
-  if (!playlists.length) {
-    setYandexState('Плейлисты не найдены', 'empty');
-    return;
-  }
-  setYandexState(`Плейлистов: ${playlists.length}`, 'success');
-  const fragment = document.createDocumentFragment();
-  playlists.forEach((pl) => {
-    const li = document.createElement('li');
-    li.className = 'zaycev-item';
-
-    const open = document.createElement('button');
-    open.type = 'button';
-    open.className = 'zaycev-play';
-    open.textContent = 'Открыть';
-    open.addEventListener('click', () => yandexLoadTracks(pl.kind, pl.id));
-
-    const meta = document.createElement('div');
-    meta.className = 'zaycev-meta';
-    const title = document.createElement('button');
-    title.type = 'button';
-    title.className = 'zaycev-title';
-    title.textContent = pl.title || 'Плейлист';
-    title.addEventListener('click', () => yandexLoadTracks(pl.kind, pl.id));
-    const info = document.createElement('div');
-    info.className = 'zaycev-info';
-    info.textContent = `${pl.trackCount || 0} трек${plural(pl.trackCount || 0, '', 'а', 'ов')}`;
-
-    meta.append(title, info);
-    li.append(open, meta);
-    fragment.appendChild(li);
-  });
-  yandexList.appendChild(fragment);
-}
-
-// ---------- Треки плейлиста ----------
-
-async function yandexLoadTracks(kind, id) {
-  setYandexState('Загружаем треки…');
-  try {
-    const data = await yandexFetch(`/yandex/playlists/${kind}/${id}/tracks`);
-    renderYandexTracks(data.tracks || []);
-  } catch (err) {
-    setYandexState(err.message || 'Не удалось загрузить треки', 'error');
-  }
-}
-
-function renderYandexTracks(tracks) {
-  yandexList.innerHTML = '';
+async function importPlaylistMetadata(text) {
+  const tracks = parsePlaylistMetadata(text);
   if (!tracks.length) {
-    setYandexState('Треки не найдены', 'empty');
+    showToast(IS_RU ? 'Не удалось распознать треки' : 'Could not parse tracks');
     return;
   }
-  setYandexState(`Треков: ${tracks.length}`, 'success');
-  const fragment = document.createDocumentFragment();
-  tracks.forEach((track) => {
-    const li = document.createElement('li');
-    li.className = 'zaycev-item';
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.value = track.id;
-    checkbox.className = 'yandex-track-checkbox';
-
-    const download = document.createElement('button');
-    download.type = 'button';
-    download.className = 'zaycev-download yandex-download-one';
-    download.textContent = 'Скачать';
-    download.title = track.title;
-    download.addEventListener('click', () => yandexDownloadTrack(track));
-
-    const meta = document.createElement('div');
-    meta.className = 'zaycev-meta';
-    const title = document.createElement('div');
-    title.className = 'zaycev-title';
-    title.textContent = track.title || 'Трек';
-    const artists = document.createElement('div');
-    artists.className = 'zaycev-artist';
-    artists.textContent = (track.artists && track.artists.length ? track.artists.join(', ') : track.artist || 'Яндекс Музыка');
-    const info = document.createElement('div');
-    info.className = 'zaycev-info';
-    info.textContent = track.durationMs ? formatTime(track.durationMs / 1000) : '';
-
-    meta.append(title, artists, info);
-    li.append(checkbox, download, meta);
-    fragment.appendChild(li);
-  });
-  yandexList.appendChild(fragment);
-
-  // Кнопка массового скачивания выбранного
-  const batchBar = document.createElement('div');
-  batchBar.style.cssText = 'margin-top:10px;display:flex;gap:8px;align-items:center;';
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'primary-btn yandex-download-selected';
-  btn.textContent = IS_RU ? 'Скачать выбранное' : 'Download selected';
-  btn.addEventListener('click', yandexDownloadSelected);
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'link-btn yandex-download-cancel';
-  cancel.textContent = IS_RU ? 'Отмена' : 'Cancel';
-  cancel.hidden = true;
-  cancel.addEventListener('click', yandexCancelDownloads);
-  batchBar.append(btn, cancel);
-  yandexList.appendChild(batchBar);
-}
-
-// ---------- Скачивание одного трека ----------
-
-async function yandexDownloadTrack(track) {
-  const btn = Array.from(yandexList.querySelectorAll('.yandex-download-one')).find(
-    (b) => b.title === track.title && b.closest('li').querySelector('.yandex-track-checkbox')?.value === track.id,
-  );
-  const origText = btn ? btn.textContent : '';
-  if (btn) btn.textContent = IS_RU ? 'Скачиваем…' : 'Downloading…';
-  try {
-    setYandexState(`Скачиваем: ${track.title}`, 'loading');
-    const info = await yandexFetch(`/yandex/tracks/${track.id}/download-info`);
-    const downloadUrl = info.downloadUrl || info.url || info.link;
-    if (!downloadUrl) throw new Error('нет ссылки на скачивание');
-    const blob = await fetchYandexAudio(downloadUrl);
-    const artistName = (track.artists && track.artists.length ? track.artists.join(', ') : track.artist || 'Яндекс Музыка');
-    const downloadName = `${artistName} - ${track.title}.mp3`;
-    saveDownloadedFile(blob, downloadName, 'yandex');
-
-    const id = `yandex-dl-${Date.now()}`;
+  let added = 0;
+  for (const t of tracks) {
+    const id = `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const record = {
       id,
-      name: downloadName,
-      title: track.title,
-      artist: artistName,
-      size: blob.size,
-      type: blob.type || 'audio/mpeg',
-      duration: track.durationMs ? track.durationMs / 1000 : 0,
+      name: t.artist ? `${t.artist} - ${t.title}` : t.title,
+      title: t.title,
+      artist: t.artist,
+      album: t.album || '',
+      duration: t.durationSec || 0,
+      size: 0,
+      type: 'audio/mpeg',
       addedAt: Date.now(),
-      yandex: true,
-      yandexId: track.id,
-      image: track.coverUrl || '',
+      playlistImport: true,
     };
     state.tracks.unshift(record);
     state.queue = [id, ...state.queue];
-    await db.put(STORE_TRACKS, record);
-    await db.put(STORE_BLOBS, blob, id);
-    renderLibrary();
-    setYandexState('Добавлено в медиатеку', 'success');
-  } catch (err) {
-    setYandexState(err.message || 'Не удалось скачать трек', 'error');
-  } finally {
-    if (btn) btn.textContent = origText;
+    try { await db.put(STORE_TRACKS, record); } catch { /* ok */ }
+    added++;
   }
+  renderLibrary();
+  showToast(IS_RU ? `Добавлено треков: ${added}` : `Added tracks: ${added}`);
 }
 
-// ---------- Скачивание выбранного (пачка) ----------
-
-let yandexSelectedIds = new Set();
-yandexList.addEventListener('change', (event) => {
-  if (event.target.classList.contains('yandex-track-checkbox')) {
-    if (event.target.checked) yandexSelectedIds.add(event.target.value);
-    else yandexSelectedIds.delete(event.target.value);
-  }
-});
-
-async function yandexDownloadSelected() {
-  const selected = Array.from(yandexList.querySelectorAll('.yandex-track-checkbox:checked')).map((cb) => cb.value);
-  if (!selected.length) {
-    setYandexState('Выберите хотя бы один трек', 'error');
-    return;
-  }
-  // Собираем треки из текущего отрендеренного списка
-  const tracks = [];
-  for (const li of yandexList.querySelectorAll('li')) {
-    const cb = li.querySelector('.yandex-track-checkbox');
-    if (!cb || !selected.includes(cb.value)) continue;
-    const titleEl = li.querySelector('.zaycev-title');
-    const artistEl = li.querySelector('.zaycev-artist');
-    tracks.push({
-      id: cb.value,
-      title: titleEl ? titleEl.textContent : '',
-      artists: artistEl ? [artistEl.textContent] : [],
-      durationMs: 0,
-    });
-  }
-  await yandexDownloadBatch(tracks);
+function openPlaylist() {
+  if (!playlistSheet) return;
+  playlistSheet.hidden = false;
+  document.body.classList.add('zaycev-open');
+  playlistText.focus();
+  playlistState.hidden = true;
 }
 
-let yandexDownloadActive = false;
-async function yandexDownloadBatch(tracks) {
-  if (yandexDownloadActive) return;
-  yandexDownloadActive = true;
-  const abort = new AbortController();
-  yandexDownloadAbortControllers.set('batch', abort);
-  const cancelBtn = yandexList.querySelector('.yandex-download-cancel');
-  if (cancelBtn) cancelBtn.hidden = false;
-
-  const total = tracks.length;
-  let done = 0, failed = 0, skipped = 0;
-  const CONCURRENCY = 2;
-  const queue = [...tracks];
-  const workers = [];
-
-  const runWorker = async () => {
-    while (queue.length && !abort.signal.aborted) {
-      const track = queue.shift();
-      if (abort.signal.aborted) break;
-      try {
-        const info = await yandexFetch(`/yandex/tracks/${track.id}/download-info`, abort.signal);
-        const downloadUrl = info.downloadUrl || info.url || info.link;
-        if (!downloadUrl) { skipped++; continue; }
-        const blob = await fetchYandexAudio(downloadUrl, abort.signal);
-        const artistName = (track.artists && track.artists.length ? track.artists.join(', ') : 'Яндекс Музыка');
-        const downloadName = `${artistName} - ${track.title}.mp3`;
-        saveDownloadedFile(blob, downloadName, 'yandex');
-
-        const id = `yandex-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const record = {
-          id, name: downloadName, title: track.title, artist: artistName,
-          size: blob.size, type: blob.type || 'audio/mpeg',
-          duration: track.durationMs ? track.durationMs / 1000 : 0,
-          addedAt: Date.now(), yandex: true, yandexId: track.id,
-          image: track.coverUrl || '',
-        };
-        state.tracks.unshift(record);
-        state.queue = [id, ...state.queue];
-        await db.put(STORE_TRACKS, record);
-        await db.put(STORE_BLOBS, blob, id);
-        done++;
-      } catch (err) {
-        if (err.name === 'AbortError') break;
-        failed++;
-      }
-      setYandexState(`${IS_RU ? 'Готово' : 'Done'}: ${done}/${total} ${failed ? `(ошибок: ${failed})` : ''}`, 'loading');
+function closePlaylist() {
+  if (!playlistSheet) return;
+  playlistSheet.hidden = true;
+  if (!youtubeSheet || youtubeSheet.hidden) {
+    if (!zaycevSheet || zaycevSheet.hidden) {
+      if (!uniSheet || uniSheet.hidden) document.body.classList.remove('zaycev-open');
     }
-    renderLibrary();
-  };
-
-  for (let i = 0; i < Math.min(CONCURRENCY, tracks.length); i++) workers.push(runWorker());
-  await Promise.all(workers);
-
-  yandexDownloadActive = false;
-  yandexDownloadAbortControllers.delete('batch');
-  if (cancelBtn) cancelBtn.hidden = true;
-  const msg = `${IS_RU ? 'Завершено' : 'Completed'}: ${done}/${total} ${skipped ? `(пропущено: ${skipped})` : ''} ${failed ? `(ошибок: ${failed})` : ''}`;
-  setYandexState(msg, done ? 'success' : 'error');
+  }
 }
 
-function yandexCancelDownloads() {
-  const abort = yandexDownloadAbortControllers.get('batch');
-  if (abort) abort.abort();
-  yandexDownloadActive = false;
-  setYandexState(IS_RU ? 'Отменено пользователем' : 'Cancelled by user', 'loading');
+function handlePlaylistImport() {
+  const text = playlistText.value;
+  importPlaylistMetadata(text).then(() => {
+    closePlaylist();
+  });
 }
 
 /* ================= Универсальный поиск и скачивание =================
-   Поиск по открытым источникам (без Яндекс Музыки и YouTube):
-   Internet Archive, Zaycev, SoundCloud, Bandcamp.
+   Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp.
    Результаты дедуплицируются по исполнителю+названию; скачивается
    наилучшее качество из доступных источников. */
 
@@ -2602,7 +2318,7 @@ function closeUni() {
   uniSheet.hidden = true;
   if (!youtubeSheet || youtubeSheet.hidden) {
     if (!zaycevSheet || zaycevSheet.hidden) {
-      if (!yandexSheet || yandexSheet.hidden) document.body.classList.remove('zaycev-open');
+      document.body.classList.remove('zaycev-open');
     }
   }
 }
@@ -2993,14 +2709,6 @@ async function fetchUniAudioUrl(track, signal = null) {
     }
     return track.downloadUrl;
   }
-  // SoundCloud / Bandcamp: ссылка на страницу, не на файл — пробуем через Worker
-  if (track.downloadUrl && (track.source === 'SoundCloud' || track.source === 'Bandcamp')) {
-    if (YANDEX_WORKER_URL) {
-      try {
-        return `${YANDEX_WORKER_URL}/proxy-audio?url=${encodeURIComponent(track.downloadUrl)}`;
-      } catch { /* fall through */ }
-    }
-  }
   return null;
 }
 
@@ -3162,25 +2870,6 @@ function bindEvents() {
     if (event.key === 'Enter') zaycevSearch();
   });
 
-  yandexBtn.addEventListener('click', openYandex);
-  yandexClose.addEventListener('click', closeYandex);
-  yandexSheet.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    closeYandex();
-  });
-  yandexGo.addEventListener('click', () => {
-    if (yandexToken) yandexLoadPlaylists();
-    else yandexConnect();
-  });
-  yandexInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      if (yandexToken) yandexLoadPlaylists();
-      else yandexConnect();
-    }
-  });
-
   uniBtn.addEventListener('click', openUni);
   uniClose.addEventListener('click', closeUni);
   uniSheet.addEventListener('keydown', (event) => {
@@ -3192,6 +2881,16 @@ function bindEvents() {
   uniGo.addEventListener('click', () => unifiedSearch(uniInput.value));
   uniInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') unifiedSearch(uniInput.value);
+  });
+
+  playlistBtn.addEventListener('click', openPlaylist);
+  playlistClose.addEventListener('click', closePlaylist);
+  playlistImportBtn.addEventListener('click', handlePlaylistImport);
+  playlistSheet.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePlaylist();
   });
 
   list.addEventListener('click', (event) => {
@@ -3470,7 +3169,6 @@ function restoreModes() {
 }
 
 async function init() {
-  if (__yandexOAuthCallback) return; // popup-ответ OAuth: уже доставил токен в opener
   bindEvents();
   registerMediaSessionHandlers();
   restoreModes();
