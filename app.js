@@ -257,21 +257,6 @@ const progressText = document.getElementById('progressText');
 const clearBtn = document.getElementById('clearBtn');
 const addBtn = document.getElementById('addBtn');
 const addBtn2 = document.getElementById('addBtn2');
-const youtubeBtn = document.getElementById('youtubeBtn');
-const youtubeSheet = document.getElementById('youtubeSheet');
-const youtubeClose = document.getElementById('youtubeClose');
-const youtubeInput = document.getElementById('youtubeInput');
-const youtubeGo = document.getElementById('youtubeGo');
-const youtubeState = document.getElementById('youtubeState');
-const youtubeList = document.getElementById('youtubeList');
-const zaycevBtn = document.getElementById('zaycevBtn');
-const zaycevSheet = document.getElementById('zaycevSheet');
-const zaycevClose = document.getElementById('zaycevClose');
-const zaycevInput = document.getElementById('zaycevInput');
-const zaycevGo = document.getElementById('zaycevGo');
-const zaycevState = document.getElementById('zaycevState');
-const zaycevList = document.getElementById('zaycevList');
-
 const playlistBtn = document.getElementById('playlistBtn');
 const playlistSheet = document.getElementById('playlistSheet');
 const playlistClose = document.getElementById('playlistClose');
@@ -1166,9 +1151,11 @@ async function fetchYoutubeJson(apiPath) {
 }
 
 function setYoutubeState(message, kind = 'loading') {
-  youtubeState.hidden = false;
-  youtubeState.className = `zaycev-state ${kind}`;
-  youtubeState.textContent = message;
+  // YouTube теперь интегрирован в универсальный поиск — используем уни-state
+  if (!uniState) return;
+  uniState.hidden = false;
+  uniState.className = `zaycev-state ${kind}`;
+  uniState.textContent = message;
 }
 
 function youtubeAudioStreams(streams) {
@@ -1452,64 +1439,18 @@ function showYoutubeFailure(error) {
   const message = error?.message || (IS_RU ? 'Не удалось обработать трек' : 'Could not process the track');
   showToast(message, 4000);
   try {
-    if (!youtubeSheet.hidden) setYoutubeState(message, 'error');
+    if (!uniSheet || uniSheet.hidden) setYoutubeState(message, 'error');
   } catch { /* UI may not be ready yet */ }
 }
 
 async function youtubeSearch() {
-  const query = youtubeInput.value.trim();
+  // YouTube теперь интегрирован в универсальный поиск
+  const query = uniInput ? uniInput.value.trim() : '';
   if (!query) {
     setYoutubeState(IS_RU ? 'Введите название песни или исполнителя' : 'Enter a song title or artist', 'error');
     return;
   }
-
-  setYoutubeState(t('searchingYoutubeMusic'));
-  youtubeList.textContent = '';
-
-  try {
-    const data = await fetchYoutubeJson(`/search?q=${encodeURIComponent(query)}&filter=music_songs`);
-    const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
-    const sourceRows = items.filter((item) => !item.type || item.type === 'stream').map((item) => {
-      const videoId = youtubeVideoIdFromUrl(item.url || item.id || item.sourceUrl || '');
-      const sourceUrl = item.sourceUrl || item.originalSourceUrl
-        || (typeof item.url === 'string' && /^https?:\/\//i.test(item.url) ? item.url : youtubeWatchUrl(videoId));
-      const title = String(item.title || '');
-      const artist = String(item.uploaderName || item.uploader || item.channelName || item.artist || t('youtubeMusicDefaultArtist'));
-      const image = item.thumbnail || item.thumbnailUrl || item.image || '';
-      return {
-        id: videoId,
-        youtubeId: videoId,
-        title,
-        artist,
-        duration: Number(item.duration) || 0,
-        image,
-        sourceUrl,
-        originalSource: sourceUrl,
-        originalSourceUrl: sourceUrl,
-        originalName: title,
-        originalSourceId: videoId,
-        sourceId: videoId,
-        originalThumbnail: image,
-        originalArtwork: image,
-        originalType: item.type || 'stream',
-        sourceKind: 'music',
-        restrictions: item.restrictions || item.blockedBy || item.errorMessage || '',
-        sourceType: 'youtube',
-      };
-    }).filter((row) => row.id);
-
-    // Source may broaden results; explicitly check relevance.
-    const matchingRows = sourceRows.filter((row) => zaycevMatchesQuery(row, query));
-    if (!matchingRows.length) {
-      setYoutubeState(sourceRows.length ? t('youtubeAudioSearchEmpty') : t('youtubeAudioNothingFound'), 'empty');
-      return;
-    }
-
-    renderYoutubeTracks(matchingRows.slice(0, 20));
-    setYoutubeState(`${IS_RU ? 'Найдено' : 'Found'}: ${Math.min(matchingRows.length, 20)}`, 'success');
-  } catch (error) {
-    showYoutubeFailure(error);
-  }
+  await unifiedSearch(query);
 }
 
 async function ensureYoutubeRecord(row) {
@@ -1821,34 +1762,32 @@ async function removeTrack(id) {
 }
 
 async function openYoutube() {
-  youtubeReturnFocus = document.activeElement;
-  youtubeSheet.hidden = false;
-  document.body.classList.add('zaycev-open');
-  youtubeInput.focus();
+  // YouTube теперь открывается через универсальный поиск
+  openUni();
+  if (uniInput) uniInput.value = '';
 }
 
 function closeYoutube() {
-  youtubeSheet.hidden = true;
-  if (!zaycevSheet || zaycevSheet.hidden) document.body.classList.remove('zaycev-open');
+  closeUni();
   if (youtubeReturnFocus && typeof youtubeReturnFocus.focus === 'function') youtubeReturnFocus.focus();
   youtubeReturnFocus = null;
 }
 
 async function openZaycev() {
-  zaycevSheet.hidden = false;
-  document.body.classList.add('zaycev-open');
-  zaycevInput.focus();
+  // Zaycev теперь открывается через универсальный поиск
+  openUni();
 }
 
 function closeZaycev() {
-  zaycevSheet.hidden = true;
-  if (!youtubeSheet || youtubeSheet.hidden) document.body.classList.remove('zaycev-open');
+  closeUni();
 }
 
 function setZaycevState(message, kind = 'loading') {
-  zaycevState.hidden = false;
-  zaycevState.className = `zaycev-state ${kind}`;
-  zaycevState.textContent = message;
+  // Zaycev теперь интегрирован в универсальный поиск — используем уни-state
+  if (!uniState) return;
+  uniState.hidden = false;
+  uniState.className = `zaycev-state ${kind}`;
+  uniState.textContent = message;
 }
 
 function parseZaycevDuration(value) {
@@ -1870,94 +1809,13 @@ function zaycevMatchesQuery(row, query) {
 }
 
 async function zaycevSearch() {
-  const query = zaycevInput.value.trim();
+  // Zaycev теперь интегрирован в универсальный поиск
+  const query = uniInput ? uniInput.value.trim() : '';
   if (!query) {
     setZaycevState('Введите название песни или исполнителя', 'error');
     return;
   }
-
-  setZaycevState('Ищем на Zaycev…');
-  zaycevList.textContent = '';
-
-  try {
-    const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=1&limit=20`;
-    const response = await fetch(searchUrl, { credentials: 'omit' });
-    if (!response.ok) throw new Error('search failed');
-    const data = await response.json();
-
-    const rows = [];
-    const trackIds = data.trackIds || [];
-    const tracksInfo = data.tracksInfo || {};
-    for (const trackId of trackIds) {
-      const info = tracksInfo[String(trackId)];
-      if (!info) continue;
-      rows.push({
-        id: String(trackId),
-        title: info.track || '',
-        artist: info.artistName || '',
-        duration: info.duration ? parseZaycevDuration(info.duration) : 0,
-        bitrate: info.bitrate || 320,
-        size: info.size || 0,
-        image: info.imageWebp || info.imageJpg || '',
-        downloadEnabled: info.downloadEnabled === true,
-      });
-    }
-
-    const matchingRows = rows.filter((row) => zaycevMatchesQuery(row, query));
-
-    if (!matchingRows.length) {
-      setZaycevState('Ничего не найдено', 'empty');
-      return;
-    }
-
-    zaycevList.textContent = '';
-    matchingRows.forEach((row) => {
-      const li = document.createElement('li');
-      li.className = 'zaycev-item';
-
-      const play = document.createElement('button');
-      play.type = 'button';
-      play.className = 'zaycev-play';
-      play.textContent = 'Слушать';
-      play.addEventListener('click', () => playZaycevTrack(row));
-
-      const download = document.createElement('button');
-      download.type = 'button';
-      download.className = 'zaycev-download';
-      download.textContent = row.downloadEnabled ? 'Скачать' : 'Скачать *';
-      if (!row.downloadEnabled) download.title = 'Полное скачивание требует подписки — будет сохранён фрагмент';
-      download.addEventListener('click', () => downloadZaycevTrack(row));
-
-      const meta = document.createElement('div');
-      meta.className = 'zaycev-meta';
-      const titleEl = document.createElement('button');
-      titleEl.type = 'button';
-      titleEl.className = 'zaycev-title';
-      titleEl.textContent = row.title;
-      titleEl.setAttribute('aria-label', `Открыть и играть ${row.title || 'песню'}`);
-      titleEl.addEventListener('click', () => {
-        closeZaycev();
-        void playZaycevTrack(row);
-      });
-      const artistEl = document.createElement('div');
-      artistEl.className = 'zaycev-artist';
-      artistEl.textContent = row.artist || 'Zaycev';
-      const infoEl = document.createElement('div');
-      infoEl.className = 'zaycev-info';
-      infoEl.textContent = [row.bitrate ? `${row.bitrate} кбит/с` : '', row.size ? `${row.size} МБ` : '', row.duration ? formatTime(row.duration) : ''].filter(Boolean).join(' · ');
-      meta.append(titleEl, artistEl, infoEl);
-
-      const actions = document.createElement('div');
-      actions.className = 'zaycev-item-actions';
-      actions.append(play, download);
-      li.append(actions, meta);
-      zaycevList.appendChild(li);
-    });
-
-    setZaycevState(`Найдено: ${matchingRows.length}`, 'success');
-  } catch {
-    setZaycevState('Не удалось загрузить результаты. Проверьте интернет.', 'error');
-  }
+  await unifiedSearch(query);
 }
 
 async function fetchZaycevStreamUrl(trackId) {
@@ -2050,9 +1908,6 @@ async function playZaycevTrack(track) {
   }
 }
 
-/* Detect iPhone/iPad. On iOS, triggering a programmatic download after
-   async work is silently ignored; instead we hand the file to the share
-   sheet ("Save to Files"), which requires a fresh user tap. */
 const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -2072,8 +1927,8 @@ function canShareFile(file) {
 }
 
 function renderPendingSave(message, saveFn, source = 'zaycev') {
-  const stateEl = source === 'youtube' ? youtubeState : zaycevState;
-  const setState = source === 'youtube' ? setYoutubeState : setZaycevState;
+  const stateEl = source === 'youtube' ? uniState : (source === 'uni' ? uniState : zaycevState);
+  const setState = source === 'youtube' ? setUniState : (source === 'uni' ? setUniState : setZaycevState);
   if (!stateEl) return;
   stateEl.hidden = false;
   stateEl.className = 'zaycev-state success';
@@ -2102,7 +1957,7 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
   if (String(blob?.type || '').toLowerCase().startsWith('video/')) throw new Error('Нужен файл только с аудио, без видео');
   if (IS_IOS) {
     const file = new File([blob], filename, { type: blob.type || 'audio/mpeg' });
-    const sheet = source === 'youtube' ? youtubeSheet : zaycevSheet;
+    const sheet = source === 'youtube' ? uniSheet : (source === 'uni' ? uniSheet : zaycevSheet);
     if (sheet && sheet.hidden) {
       sheet.hidden = false;
       document.body.classList.add('zaycev-open');
@@ -2113,7 +1968,8 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
       } else {
         anchorSaveBlob(blob, filename);
       }
-      if (source === 'youtube') setYoutubeState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
+      if (source === 'youtube') setUniState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
+      else if (source === 'uni') setUniState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
       else setZaycevState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
     }, source);
     return;
@@ -2266,11 +2122,7 @@ function openPlaylist() {
 function closePlaylist() {
   if (!playlistSheet) return;
   playlistSheet.hidden = true;
-  if (!youtubeSheet || youtubeSheet.hidden) {
-    if (!zaycevSheet || zaycevSheet.hidden) {
-      if (!uniSheet || uniSheet.hidden) document.body.classList.remove('zaycev-open');
-    }
-  }
+  if (!uniSheet || uniSheet.hidden) document.body.classList.remove('zaycev-open');
 }
 
 function handlePlaylistImport() {
@@ -2291,6 +2143,7 @@ const UNI_STATE = {
 };
 
 const UNI_SOURCES = [
+  { name: 'YouTube', search: searchYouTubeUnified, qualityKbps: 256 },
   { name: 'Internet Archive', search: searchInternetArchive, qualityKbps: 192 },
   { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
   { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
@@ -2316,11 +2169,7 @@ function openUni() {
 function closeUni() {
   if (!uniSheet) return;
   uniSheet.hidden = true;
-  if (!youtubeSheet || youtubeSheet.hidden) {
-    if (!zaycevSheet || zaycevSheet.hidden) {
-      document.body.classList.remove('zaycev-open');
-    }
-  }
+  if (!playlistSheet || playlistSheet.hidden) document.body.classList.remove('zaycev-open');
 }
 
 function normalizeUniKey(artist, title) {
@@ -2352,6 +2201,39 @@ async function fetchWithTimeout(url, opts = {}, ms = 15000) {
     return res;
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/* ---------- YouTube (unified wrapper) ---------- */
+
+async function searchYouTubeUnified(query) {
+  try {
+    const data = await fetchYoutubeJson(`/search?q=${encodeURIComponent(query)}&filter=music_songs`);
+    const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
+    return items
+      .filter((item) => !item.type || item.type === 'stream')
+      .map((item) => {
+        const videoId = youtubeVideoIdFromUrl(item.url || item.id || item.sourceUrl || '');
+        if (!videoId) return null;
+        return {
+          id: `youtube-${videoId}`,
+          source: 'YouTube',
+          sourceId: videoId,
+          title: String(item.title || ''),
+          artist: String(item.uploaderName || item.uploader || item.channelName || item.artist || 'YouTube Music'),
+          duration: Number(item.duration) || 0,
+          qualityKbps: 256,
+          image: item.thumbnail || item.thumbnailUrl || item.image || '',
+          downloadUrl: youtubeWatchUrl(videoId),
+          thumbnail: item.thumbnail || item.thumbnailUrl || item.image || '',
+          youtubeId: videoId,
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 15);
+  } catch (error) {
+    console.warn('YouTube unified search failed:', error);
+    return [];
   }
 }
 
@@ -2690,6 +2572,14 @@ async function downloadUniTrack(track) {
 }
 
 async function fetchUniAudioUrl(track, signal = null) {
+  // YouTube: используем существующее получение ссылки на аудио
+  if (track.youtubeId) {
+    try {
+      return await fetchYoutubeStreamUrl(track.youtubeId);
+    } catch (error) {
+      console.warn('YouTube stream URL failed:', error);
+    }
+  }
   // Zaycev: используем существующий получение ссылки на скачивание
   if (track.zaycevTrackId) {
     try {
@@ -2849,26 +2739,6 @@ function bindEvents() {
   });
 
   clearBtn.addEventListener('click', clearLibrary);
-
-  youtubeBtn.addEventListener('click', openYoutube);
-  youtubeClose.addEventListener('click', closeYoutube);
-  youtubeSheet.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    closeYoutube();
-  });
-  youtubeGo.addEventListener('click', youtubeSearch);
-  youtubeInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') youtubeSearch();
-  });
-
-  zaycevBtn.addEventListener('click', openZaycev);
-  zaycevClose.addEventListener('click', closeZaycev);
-  zaycevGo.addEventListener('click', zaycevSearch);
-  zaycevInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') zaycevSearch();
-  });
 
   uniBtn.addEventListener('click', openUni);
   uniClose.addEventListener('click', closeUni);

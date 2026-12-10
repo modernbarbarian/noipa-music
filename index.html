@@ -41,28 +41,16 @@
             <path d="M19 7l2-1"></path>
           </svg>
         </button>
-        <button class="add-btn" id="youtubeBtn" type="button" aria-label="Поиск YouTube Music" title="Поиск YouTube Music">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="6" width="18" height="12" rx="3"></rect>
-            <path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor" stroke="none"></path>
-          </svg>
-        </button>
-        <button class="zaycev-btn" id="zaycevBtn" type="button" aria-label="Поиск Zaycev">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="7"></circle>
-            <path d="M20 20l-3.5-3.5"></path>
-          </svg>
-        </button>
         <button class="playlist-btn" id="playlistBtn" type="button" aria-label="Импорт плейлиста Яндекса" title="Импорт метаданных плейлиста Яндекса">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <path d="M12 6v12M5 12l7 4 7-4"></path>
           </svg>
         </button>
-        <button class="uni-btn" id="uniBtn" type="button" aria-label="Открытые источники" title="Поиск по открытым источникам">
+        <button class="uni-btn" id="uniBtn" type="button" aria-label="Универсальный поиск и скачивание" title="Поиск и скачивание: YouTube, Zaycev, Internet Archive, SoundCloud, Bandcamp">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2L1 21l8 6 8-6z"></path>
-            <path d="M12 10v12M9 12l3-3 3 3"></path>
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M12 6v12M6 12h12"></path>
           </svg>
         </button>
       </div>
@@ -232,46 +220,6 @@
     <span id="progressText">Добавляем…</span>
   </div>
 
-  <section class="zaycev-sheet" id="youtubeSheet" hidden aria-label="Поиск на YouTube Music">
-    <div class="zaycev-sheet-header">
-      <h2>YouTube Music</h2>
-      <button class="zaycev-close" id="youtubeClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
-      </button>
-    </div>
-
-    <div class="zaycev-search">
-      <input id="youtubeInput" type="search" placeholder="Песня, трек или исполнитель" autocomplete="off" spellcheck="false">
-      <button class="primary-btn" id="youtubeGo" type="button">Найти</button>
-    </div>
-
-    <div class="zaycev-state" id="youtubeState" hidden></div>
-
-    <ul class="zaycev-list" id="youtubeList"></ul>
-  </section>
-
-  <section class="zaycev-sheet" id="zaycevSheet" hidden aria-label="Поиск на Zaycev">
-    <div class="zaycev-sheet-header">
-      <h2>Поиск Zaycev</h2>
-      <button class="zaycev-close" id="zaycevClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
-      </button>
-    </div>
-
-    <div class="zaycev-search">
-      <input id="zaycevInput" type="search" placeholder="Песня или исполнитель" autocomplete="off" spellcheck="false">
-      <button class="primary-btn" id="zaycevGo" type="button">Найти</button>
-    </div>
-
-    <div class="zaycev-state" id="zaycevState" hidden></div>
-
-    <ul class="zaycev-list" id="zaycevList"></ul>
-  </section>
-
   <section class="zaycev-sheet" id="playlistSheet" hidden aria-label="Импорт плейлиста Яндекса">
     <div class="zaycev-sheet-header">
       <h2>Импорт плейлиста Яндекса</h2>
@@ -297,9 +245,9 @@
     </div>
   </section>
 
-  <section class="zaycev-sheet" id="uniSheet" hidden aria-label="Открытые источники">
+  <section class="zaycev-sheet" id="uniSheet" hidden aria-label="Универсальный поиск и скачивание">
     <div class="zaycev-sheet-header">
-      <h2>Открытые источники</h2>
+      <h2>Универсальный поиск и скачивание</h2>
       <button class="zaycev-close" id="uniClose" type="button" aria-label="Закрыть">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <path d="M6 6l12 12M18 6L6 18"></path>
@@ -308,7 +256,7 @@
     </div>
 
     <div class="zaycev-search">
-      <input id="uniInput" type="search" placeholder="Поиск треков (Internet Archive, Zaycev, SoundCloud, Bandcamp)" autocomplete="off" spellcheck="false">
+      <input id="uniInput" type="search" placeholder="Поиск треков (YouTube, Zaycev, Internet Archive, SoundCloud, Bandcamp)" autocomplete="off" spellcheck="false">
       <button class="primary-btn" id="uniGo" type="button">Искать</button>
     </div>
 
