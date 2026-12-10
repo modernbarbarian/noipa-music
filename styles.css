@@ -900,23 +900,6 @@ body.has-player .toast { bottom: calc(100px + var(--safe-bottom)); }
 
 .zaycev-btn:active { opacity: 0.6; }
 
-.playlist-btn {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  margin-bottom: 4px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: var(--glass-btn);
-  color: var(--text);
-  cursor: pointer;
-  box-shadow: 0 1px 0 var(--glass-rim) inset;
-}
-
-.playlist-btn:active { opacity: 0.6; }
-
 .uni-btn {
   flex: none;
   width: 32px;

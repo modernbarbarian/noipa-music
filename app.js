@@ -1355,78 +1355,6 @@ async function persistYoutubeRecord(record) {
   try { await db.put(STORE_TRACKS, record); } catch (error) { console.warn(IS_RU ? 'Запись YouTube Music не сохранена в медиатеку' : 'YouTube Music record not saved to library', error); }
 }
 
-function renderYoutubeTracks(rows) {
-  youtubeList.textContent = '';
-  rows.forEach((row) => {
-    const li = document.createElement('li');
-    li.className = 'zaycev-item';
-
-    const meta = document.createElement('div');
-    meta.className = 'zaycev-meta';
-    const titleEl = document.createElement('button');
-    titleEl.type = 'button';
-    titleEl.className = 'zaycev-title';
-    titleEl.textContent = row.title;
-    titleEl.setAttribute('aria-label', IS_RU ? `Скачать: ${row.title || ''}` : `Download: ${row.title || ''}`);
-    titleEl.addEventListener('click', async () => {
-      const videoId = row.youtubeId || youtubeVideoIdFromUrl(row.sourceUrl || '');
-      if (videoId) {
-        setYoutubeState(IS_RU ? 'Скачиваем…' : 'Downloading…', 'loading');
-        try {
-          await downloadYoutubeTrack(row);
-          setYoutubeState(IS_RU ? 'MP3 добавлен в медиатеку' : 'MP3 added to library', 'success');
-        } catch (error) {
-          console.warn('YouTube download failed', error);
-          showToast(IS_RU ? 'Не удалось скачать трек' : 'Could not download the track', 4000);
-          setYoutubeState(IS_RU ? 'Ошибка' : 'Error', 'error');
-        }
-      } else {
-        showToast(IS_RU ? 'Не удалось определить трек' : 'Could not determine the track', 4000);
-      }
-    });
-    const artistEl = document.createElement('div');
-    artistEl.className = 'zaycev-artist';
-    artistEl.textContent = row.artist || t('youtubeMusicDefaultArtist');
-    const infoEl = document.createElement('div');
-    infoEl.className = 'zaycev-info';
-    infoEl.textContent = [row.duration ? formatTime(row.duration) : '', t('youtubeMusicSource'), 'MP3'].filter(Boolean).join(' · ');
-    meta.append(titleEl, artistEl, infoEl);
-
-    let safeSourceUrl = '';
-    try {
-      const parsedSourceUrl = new URL(row.sourceUrl || '', document.baseURI);
-      if (['http:', 'https:'].includes(parsedSourceUrl.protocol)) safeSourceUrl = parsedSourceUrl.href;
-    } catch { /* no source link */ }
-    if (safeSourceUrl) {
-      const sourceLink = document.createElement('a');
-      sourceLink.className = 'zaycev-source-link';
-      sourceLink.href = safeSourceUrl;
-      sourceLink.target = '_blank';
-      sourceLink.rel = 'noopener noreferrer';
-      sourceLink.textContent = IS_RU ? 'Открыть в YouTube Music' : 'Open in YouTube Music';
-      meta.append(sourceLink);
-    }
-
-    let safeImageUrl = '';
-    try {
-      const parsedImageUrl = new URL(row.image || '', document.baseURI);
-      if (['http:', 'https:'].includes(parsedImageUrl.protocol)) safeImageUrl = parsedImageUrl.href;
-    } catch { /* no artwork */ }
-
-    if (safeImageUrl) {
-      const thumbnail = document.createElement('img');
-      thumbnail.className = 'zaycev-thumb';
-      thumbnail.src = safeImageUrl;
-      thumbnail.alt = '';
-      thumbnail.loading = 'lazy';
-      thumbnail.referrerPolicy = 'no-referrer';
-      li.append(thumbnail);
-    }
-    li.append(meta);
-    youtubeList.appendChild(li);
-  });
-}
-
 function showYoutubeFailure(error) {
   if (error?.name === 'AbortError') return;
   console.warn(t('youtubeAudioErrorLog'), error);
@@ -1921,8 +1849,8 @@ function canShareFile(file) {
 }
 
 function renderPendingSave(message, saveFn, source = 'zaycev') {
-  const stateEl = source === 'youtube' ? uniState : (source === 'uni' ? uniState : zaycevState);
-  const setState = source === 'youtube' ? setUniState : (source === 'uni' ? setUniState : setZaycevState);
+  const stateEl = uniState;
+  const setState = setUniState;
   if (!stateEl) return;
   stateEl.hidden = false;
   stateEl.className = 'zaycev-state success';
@@ -1951,7 +1879,7 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
   if (String(blob?.type || '').toLowerCase().startsWith('video/')) throw new Error('Нужен файл только с аудио, без видео');
   if (IS_IOS) {
     const file = new File([blob], filename, { type: blob.type || 'audio/mpeg' });
-    const sheet = source === 'youtube' ? uniSheet : (source === 'uni' ? uniSheet : zaycevSheet);
+    const sheet = uniSheet;
     if (sheet && sheet.hidden) {
       sheet.hidden = false;
       document.body.classList.add('zaycev-open');
@@ -1962,9 +1890,7 @@ function saveDownloadedFile(blob, filename, source = 'zaycev') {
       } else {
         anchorSaveBlob(blob, filename);
       }
-      if (source === 'youtube') setUniState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
-      else if (source === 'uni') setUniState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
-      else setZaycevState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
+      setUniState(IS_RU ? 'Файл сохранён' : 'File saved', 'success');
     }, source);
     return;
   }
@@ -2015,100 +1941,10 @@ async function downloadZaycevTrack(track) {
   }
 }
 
-/* ================= Импорт метаданных плейлиста Яндекса =================
-   Перенос только метаданных треков (имя, исполнитель, альбом, длительность)
-   из Яндекс Музыки через сторонние сервисы без API.
-   Поддержка форматов: JSON, CSV, список "Исполнитель - Название" по одной строке. */
-
-function parsePlaylistMetadata(text) {
-  const trimmed = String(text || '').trim();
-  if (!trimmed) return [];
-  const lines = trimmed.split(/\n/).map((l) => l.trim()).filter(Boolean);
-
-  // Пытаемся распознать JSON
-  if (lines.length === 1 && (trimmed.startsWith('[') || trimmed.startsWith('{'))) {
-    try {
-      const data = JSON.parse(trimmed);
-      const arr = Array.isArray(data) ? data : [data];
-      return arr.map((item) => {
-        const artist = item.artist || item.artists?.[0] || item.artistName || item.username || '';
-        const title = item.title || item.name || item.trackName || '';
-        const album = item.album || item.albumName || '';
-        const durationSec = item.duration ? Math.round(item.duration / 1000) : (item.durationSec || 0);
-        const image = item.coverUrl || item.image || item.artworkUrl1200 || '';
-        return { artist, title, album, durationSec, image };
-      }).filter((t) => t.title || t.artist);
-    } catch (e) {
-      /* не JSON — дальше по строкам */
-    }
-  }
-
-  // CSV: "artist,title,album,duration" или "artist;title;album;duration"
-  const firstLine = lines[0] || '';
-  const csvDelim = firstLine.includes(';') && !firstLine.includes(',') ? ';' : (firstLine.includes('|') && !firstLine.includes(',') ? '|' : ',');
-  const looksLikeCsv = lines.every((l) => l.includes(csvDelim) && csvDelim !== ',' || csvDelim !== ',');
-  if (looksLikeCsv) {
-    return lines.map((line) => {
-      const parts = line.split(csvDelim).map((p) => p.trim().replace(/^"|"$/g, ''));
-      const artist = parts[0] || '';
-      const title = parts[1] || '';
-      const album = parts[2] || '';
-      const durationSec = parts[3] ? (parts[3].includes(':') ? Math.round(timeToSeconds(parts[3])) : Number(parts[3]) || 0) : 0;
-      return { artist, title, album, durationSec, image: '' };
-    }).filter((t) => t.title || t.artist);
-  }
-
-  // Обычный список: "Исполнитель - Название" или "Исполнитель: Название"
-  return lines.map((line) => {
-    const m = line.match(/^(.+?)(?:\s*[-–—:]\s*)(.+)$/);
-    if (m) {
-      return { artist: m[1].trim(), title: m[2].trim(), album: '', durationSec: 0, image: '' };
-    }
-    return { artist: '', title: line, album: '', durationSec: 0, image: '' };
-  }).filter((t) => t.title);
-}
-
-function timeToSeconds(str) {
-  const parts = String(str).split(':').map(Number);
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] || 0;
-}
-
-async function importPlaylistMetadata(text) {
-  const tracks = parsePlaylistMetadata(text);
-  if (!tracks.length) {
-    showToast(IS_RU ? 'Не удалось распознать треки' : 'Could not parse tracks');
-    return;
-  }
-  let added = 0;
-  for (const t of tracks) {
-    const id = `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const record = {
-      id,
-      name: t.artist ? `${t.artist} - ${t.title}` : t.title,
-      title: t.title,
-      artist: t.artist,
-      album: t.album || '',
-      duration: t.durationSec || 0,
-      size: 0,
-      type: 'audio/mpeg',
-      addedAt: Date.now(),
-      playlistImport: true,
-    };
-    state.tracks.unshift(record);
-    state.queue = [id, ...state.queue];
-    try { await db.put(STORE_TRACKS, record); } catch { /* ok */ }
-    added++;
-  }
-  renderLibrary();
-  showToast(IS_RU ? `Добавлено треков: ${added}` : `Added tracks: ${added}`);
-}
-
 /* ================= Универсальный поиск и скачивание =================
-   Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp.
-   Результаты дедуплицируются по исполнителю+названию; скачивается
-   наилучшее качество из доступных источников. */
+   Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp,
+   Openverse. Результаты дедуплицируются по
+   исполнителю+названию; скачивается наилучшее качество из доступных источников. */
 
 const UNI_STATE = {
   activeDownloads: new Map(),
@@ -2120,9 +1956,7 @@ const UNI_SOURCES = [
   { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
   { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
   { name: 'Bandcamp', search: searchBandcamp, qualityKbps: 128 },
-  { name: 'MusicBrainz', search: searchMusicBrainz, qualityKbps: 0 },
-  { name: 'Jamendo', search: searchJamendo, qualityKbps: 128 },
-  { name: 'Free Music Archive', search: searchFreeMusicArchive, qualityKbps: 128 },
+  { name: 'Openverse', search: searchOpenverse, qualityKbps: 128 },
 ];
 
 function setUniState(message, kind = 'loading') {
@@ -2348,78 +2182,27 @@ async function searchBandcamp(query) {
   }
 }
 
-/* ---------- MusicBrainz (open metadata database) ---------- */
+/* ---------- Openverse (aggregated openly licensed audio, no API key) ---------- */
 
-async function searchMusicBrainz(query) {
+async function searchOpenverse(query) {
   try {
-    const url = `https://musicbrainz.org/ws/2/track?query=${encodeURIComponent(query)}&limit=10&fmt=json`;
-    const res = await fetchWithTimeout(url, {}, 15000);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.tracks || []).map((track) => ({
-      id: `mb-${track.id}`,
-      source: 'MusicBrainz',
-      sourceId: track.id,
-      title: track.title || '',
-      artist: track.artist?.name || track['artist-credit']?.join(' & ') || '',
-      duration: 0,
-      qualityKbps: 0,
-      downloadUrl: '',
-      thumbnail: '',
-      note: 'Метаданные только — скачивание через другие источники',
-    })).filter((row) => row.title);
-  } catch (error) {
-    console.warn('MusicBrainz search failed:', error);
-    return [];
-  }
-}
-
-/* ---------- Jamendo (free music API, no key needed for public search) ---------- */
-
-async function searchJamendo(query) {
-  try {
-    const url = `https://api.jamendo.com/v3.0/tracks?client_id=000000&limit=10&format=json&search=${encodeURIComponent(query)}`;
-    const res = await fetchWithTimeout(url, {}, 15000);
+    const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&page_size=10`;
+    const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 15000);
     if (!res.ok) return [];
     const data = await res.json();
     return (data.results || []).map((track) => ({
-      id: `jamendo-${track.id}`,
-      source: 'Jamendo',
-      sourceId: String(track.id),
+      id: `ov-${track.id}`,
+      source: 'Openverse',
+      sourceId: track.id || '',
       title: track.title || '',
-      artist: track.artist_name || '',
-      duration: Number(track.duration) || 0,
-      qualityKbps: 128,
-      downloadUrl: track.audio_128k_mp3 || track.audio_96k_mp3 || '',
-      thumbnail: track.image || '',
+      artist: track.creator || '',
+      duration: Math.round((Number(track.duration) || 0) / 1000),
+      qualityKbps: Math.round((Number(track.bit_rate) || 0) / 1000) || 128,
+      downloadUrl: track.url || '',
+      thumbnail: track.thumbnail || '',
     })).filter((row) => row.title && row.downloadUrl);
   } catch (error) {
-    console.warn('Jamendo search failed:', error);
-    return [];
-  }
-}
-
-/* ---------- Free Music Archive (old but still works for some tracks) ---------- */
-
-async function searchFreeMusicArchive(query) {
-  try {
-    const url = `https://api.freemusicarchive.com/v1/track/?key=public&search=${encodeURIComponent(query)}&limit=10`;
-    const res = await fetchWithTimeout(url, {}, 15000);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.tracks || []).map((track) => ({
-      id: `fma-${track.id}`,
-      source: 'Free Music Archive',
-      sourceId: String(track.id),
-      title: track.title || '',
-      artist: track.artist || '',
-      duration: 0,
-      qualityKbps: 128,
-      downloadUrl: track.mp3_128kbps || track.mp3_320kbps || '',
-      thumbnail: track.image || '',
-    })).filter((row) => row.title && row.downloadUrl);
-  } catch (error) {
-    console.warn('Free Music Archive search failed:', error);
+    console.warn('Openverse search failed:', error);
     return [];
   }
 }
