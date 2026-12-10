@@ -3,6 +3,9 @@
 // Проксирует метаданные и фактические аудиопотоки через Cloudflare,
 // чтобы обойти блокировку прямых запросов к googlevideo.com из браузера.
 
+const YANDEX_API_BASE = 'https://api.music.yandex.net';
+const YANDEX_REQUEST_TIMEOUT_MS = 20000;
+
 const PIPED_MIRRORS = [
   'https://pipedapi.ducks.party',
   'https://api.piped.private.coffee',
@@ -157,6 +160,31 @@ export default {
         pipedMirrors: PIPED_MIRRORS.length,
         invidiousInstances: INVIDIOUS_INSTANCES.length,
       });
+    }
+
+    // Яндекс Музыка: GET /yandex/me — профиль пользователя
+    if (path === '/yandex/me') {
+      return handleYandexRequestWithToken(request, '/me');
+    }
+
+    // Яндекс Музыка: GET /yandex/playlists — плейлисты пользователя
+    if (path === '/yandex/playlists') {
+      return handleYandexRequestWithToken(request, '/playlists');
+    }
+
+    // Яндекс Музыка: GET /yandex/playlists/:kind/:id/tracks — треки плейлиста
+    const yandexTracksMatch = path.match(/^\/yandex\/playlists\/([^\/]+)\/([^\/]+)\/tracks$/);
+    if (yandexTracksMatch) {
+      const kind = decodeURIComponent(yandexTracksMatch[1]);
+      const id = decodeURIComponent(yandexTracksMatch[2]);
+      return handleYandexRequestWithToken(request, `/playlists/${kind}/${id}/tracks`);
+    }
+
+    // Яндекс Музыка: GET /yandex/tracks/:id/download-info — ссылка на скачивание
+    const yandexDownloadMatch = path.match(/^\/yandex\/tracks\/([^\/]+)\/download-info$/);
+    if (yandexDownloadMatch) {
+      const trackId = decodeURIComponent(yandexDownloadMatch[1]);
+      return handleYandexRequestWithToken(request, `/tracks/${trackId}/download-info`);
     }
 
     // Proxy audio stream: GET /proxy-audio?url=<encoded>
@@ -358,4 +386,54 @@ async function handleSearch(query) {
     { error: 'Search failed: all sources unavailable' },
     { status: 502 },
   );
+}
+
+// ---------- Яндекс Музыка: прокси к api.music.yandex.net ----------
+
+function getYandexToken(request) {
+  const token = request.headers.get('X-Yandex-Token');
+  if (!token) return null;
+  return `OAuth ${token}`;
+}
+
+async function handleYandexRequestWithToken(request, apiPath) {
+  const authHeader = getYandexToken(request);
+  if (!authHeader) {
+    return jsonResponse({ error: 'X-Yandex-Token header required' }, { status: 401 });
+  }
+
+  const separator = apiPath.includes('?') ? '&' : '?';
+  const targetUrl = `${YANDEX_API_BASE}${apiPath}${separator}via=android_app&client=android`;
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), YANDEX_REQUEST_TIMEOUT_MS);
+
+    const response = await fetch(targetUrl, {
+      signal: controller.signal,
+      headers: {
+        Authorization: authHeader,
+        'Accept': 'application/json',
+        'Accept-Language': 'ru-RU,ru;q=0.9,en-US,en;q=0.8',
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Mobile; rv:120.0) Gecko/120.0 Firefox/120.0',
+      },
+    });
+
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      return jsonResponse(
+        { error: `Яндекс API returned ${response.status}` },
+        { status: response.status },
+      );
+    }
+
+    const data = await response.json();
+    return jsonResponse(data);
+  } catch (error) {
+    return jsonResponse(
+      { error: `Яндекс прокси ошибка: ${error.message || 'unknown'}` },
+      { status: 502 },
+    );
+  }
 }

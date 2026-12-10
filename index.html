@@ -53,6 +53,12 @@
             <path d="M20 20l-3.5-3.5"></path>
           </svg>
         </button>
+        <button class="yandex-btn" id="yandexBtn" type="button" aria-label="Яндекс Музыка" title="Яндекс Музыка">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M12 6v12M5 12l7 4 7-4"></path>
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -260,7 +266,25 @@
     <ul class="zaycev-list" id="zaycevList"></ul>
   </section>
 
-  <section class="zaycev-sheet vmp-sheet" id="vmpSheet" hidden role="dialog" aria-modal="true" aria-labelledby="vmpTitle">
+  <section class="zaycev-sheet" id="yandexSheet" hidden aria-label="Яндекс Музыка">
+    <div class="zaycev-sheet-header">
+      <h2>Яндекс Музыка</h2>
+      <button class="zaycev-close" id="yandexClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="zaycev-search">
+      <input id="yandexInput" type="search" placeholder="Плейлисты и треки Яндекс Музыки" autocomplete="off" spellcheck="false">
+      <button class="primary-btn" id="yandexGo" type="button">Войти</button>
+    </div>
+
+    <div class="zaycev-state" id="yandexState" hidden></div>
+
+    <ul class="zaycev-list" id="yandexList"></ul>
+  </section>
     <div class="zaycev-sheet-header vmp-header">
       <div>
         <h2 id="vmpTitle">Видео → MP3</h2>
