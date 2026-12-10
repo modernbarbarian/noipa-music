@@ -59,6 +59,12 @@
             <path d="M12 6v12M5 12l7 4 7-4"></path>
           </svg>
         </button>
+        <button class="uni-btn" id="uniBtn" type="button" aria-label="Открытые источники" title="Поиск по открытым источникам">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L1 21l8 6 8-6z"></path>
+            <path d="M12 10v12M9 12l3-3 3 3"></path>
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -284,6 +290,26 @@
     <div class="zaycev-state" id="yandexState" hidden></div>
 
     <ul class="zaycev-list" id="yandexList"></ul>
+  </section>
+
+  <section class="zaycev-sheet" id="uniSheet" hidden aria-label="Открытые источники">
+    <div class="zaycev-sheet-header">
+      <h2>Открытые источники</h2>
+      <button class="zaycev-close" id="uniClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="zaycev-search">
+      <input id="uniInput" type="search" placeholder="Поиск треков (Internet Archive, Zaycev, SoundCloud, Bandcamp)" autocomplete="off" spellcheck="false">
+      <button class="primary-btn" id="uniGo" type="button">Искать</button>
+    </div>
+
+    <div class="zaycev-state" id="uniState" hidden></div>
+
+    <ul class="zaycev-list" id="uniList"></ul>
   </section>
     <div class="zaycev-sheet-header vmp-header">
       <div>

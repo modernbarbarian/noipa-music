@@ -319,6 +319,14 @@ const yandexGo = document.getElementById('yandexGo');
 const yandexState = document.getElementById('yandexState');
 const yandexList = document.getElementById('yandexList');
 
+const uniBtn = document.getElementById('uniBtn');
+const uniSheet = document.getElementById('uniSheet');
+const uniClose = document.getElementById('uniClose');
+const uniInput = document.getElementById('uniInput');
+const uniGo = document.getElementById('uniGo');
+const uniState = document.getElementById('uniState');
+const uniList = document.getElementById('uniList');
+
 const MORE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 const PLAYER_DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
 const PLAYER_TRASH_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
@@ -2555,6 +2563,459 @@ function yandexCancelDownloads() {
   setYandexState(IS_RU ? 'Отменено пользователем' : 'Cancelled by user', 'loading');
 }
 
+/* ================= Универсальный поиск и скачивание =================
+   Поиск по открытым источникам (без Яндекс Музыки и YouTube):
+   Internet Archive, Zaycev, SoundCloud, Bandcamp.
+   Результаты дедуплицируются по исполнителю+названию; скачивается
+   наилучшее качество из доступных источников. */
+
+const UNI_STATE = {
+  activeDownloads: new Map(),
+  abortControllers: new Map(),
+};
+
+const UNI_SOURCES = [
+  { name: 'Internet Archive', search: searchInternetArchive, qualityKbps: 192 },
+  { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
+  { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
+  { name: 'Bandcamp', search: searchBandcamp, qualityKbps: 128 },
+];
+
+function setUniState(message, kind = 'loading') {
+  if (!uniState) return;
+  uniState.hidden = false;
+  uniState.className = `zaycev-state ${kind}`;
+  uniState.textContent = message;
+}
+
+function openUni() {
+  if (!uniSheet) return;
+  uniSheet.hidden = false;
+  document.body.classList.add('zaycev-open');
+  uniInput.focus();
+  uniList.innerHTML = '';
+  setUniState('');
+}
+
+function closeUni() {
+  if (!uniSheet) return;
+  uniSheet.hidden = true;
+  if (!youtubeSheet || youtubeSheet.hidden) {
+    if (!zaycevSheet || zaycevSheet.hidden) {
+      if (!yandexSheet || yandexSheet.hidden) document.body.classList.remove('zaycev-open');
+    }
+  }
+}
+
+function normalizeUniKey(artist, title) {
+  const s = (a) => String(a || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const a = s(artist);
+  const t = s(title)
+    .replace(/\b(feat|ft|featuring|remix|official|audio|video|lyric|hd|hq|full|album|version|edit|radio|single)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${a}:::${t}`;
+}
+
+async function fetchWithTimeout(url, opts = {}, ms = 15000) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ms);
+  const signal = opts.signal || controller.signal;
+  if (opts.signal) {
+    const onAbort = () => controller.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const res = await fetch(url, { ...opts, signal, credentials: 'omit' });
+    clearTimeout(timeout);
+    return res;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/* ---------- Internet Archive ---------- */
+
+async function searchInternetArchive(query) {
+  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}&fl[]=identifier,title,creator,date&rows=20&output=json`;
+  try {
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const docs = data.response?.docs || [];
+    return docs.map((doc) => ({
+      id: `ia-${doc.identifier}`,
+      source: 'Internet Archive',
+      sourceId: doc.identifier,
+      title: doc.title || 'Без названия',
+      artist: doc.creator || 'Internet Archive',
+      duration: 0,
+      qualityKbps: 192,
+      downloadUrl: `https://archive.org/download/${doc.identifier}/${doc.identifier}_v2.mp3`,
+      thumbnail: '',
+    }));
+  } catch (error) {
+    console.warn('Internet Archive search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Zaycev (unified wrapper) ---------- */
+
+async function searchZaycevUnified(query) {
+  try {
+    const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=1&limit=20`;
+    const response = await fetch(searchUrl, { credentials: 'omit' });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const trackIds = data.trackIds || [];
+    const tracksInfo = data.tracksInfo || {};
+    const rows = [];
+    for (const trackId of trackIds) {
+      const info = tracksInfo[String(trackId)];
+      if (!info) continue;
+      rows.push({
+        id: `zaycev-${trackId}`,
+        source: 'Zaycev',
+        sourceId: String(trackId),
+        title: info.track || '',
+        artist: info.artistName || '',
+        duration: info.duration ? parseZaycevDuration(info.duration) : 0,
+        qualityKbps: info.bitrate || 320,
+        size: info.size || 0,
+        image: info.imageWebp || info.imageJpg || '',
+        downloadEnabled: info.downloadEnabled === true,
+        zaycevTrackId: String(trackId),
+      });
+    }
+    return rows;
+  } catch (error) {
+    console.warn('Zaycev unified search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- SoundCloud (public page, best effort) ---------- */
+
+async function searchSoundCloud(query) {
+  try {
+    // SoundCloud public search page — scrape embedded JSON
+    const url = `https://soundcloud.com/search?q=${encodeURIComponent(query)}`;
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const html = await res.text();
+    const results = [];
+    // Look for track data in the page
+    const trackMatches = html.matchAll(/"permalink_url":"([^"]+)".*?"title":"([^"]+)".*?"username":"([^"]+)"/gs);
+    let count = 0;
+    for (const m of trackMatches) {
+      if (count >= 10) break;
+      const permalink = m[1];
+      const title = m[2].replace(/\\"/g, '"');
+      const username = m[3].replace(/\\"/g, '"');
+      const trackId = permalink.split('/').pop();
+      results.push({
+        id: `sc-${trackId}`,
+        source: 'SoundCloud',
+        sourceId: trackId,
+        title,
+        artist: username,
+        duration: 0,
+        qualityKbps: 128,
+        downloadUrl: permalink,
+        thumbnail: '',
+      });
+      count++;
+    }
+    return results;
+  } catch (error) {
+    console.warn('SoundCloud search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Bandcamp (public search, best effort) ---------- */
+
+async function searchBandcamp(query) {
+  try {
+    const url = `https://bandcamp.com/search?q=${encodeURIComponent(query)}&item_type=t`;
+    const res = await fetchWithTimeout(url, {}, 15000);
+    if (!res.ok) return [];
+    const html = await res.text();
+    const results = [];
+    const itemMatches = html.matchAll(/<div class="result-item[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>.*?<div class="artist">(.*?)<\/div>/gs);
+    let count = 0;
+    for (const m of itemMatches) {
+      if (count >= 10) break;
+      const href = m[1];
+      const title = m[2].replace(/<[^>]*>/g, '').trim();
+      const artist = m[3].replace(/<[^>]*>/g, '').trim();
+      results.push({
+        id: `bc-${href.split('/').pop() || Date.now()}`,
+        source: 'Bandcamp',
+        sourceId: href,
+        title,
+        artist,
+        duration: 0,
+        qualityKbps: 128,
+        downloadUrl: `https://bandcamp.com${href.startsWith('/') ? '' : ''}${href}`,
+        thumbnail: '',
+      });
+      count++;
+    }
+    return results;
+  } catch (error) {
+    console.warn('Bandcamp search failed:', error);
+    return [];
+  }
+}
+
+/* ---------- Универсальный поиск с дедупликацией ---------- */
+
+async function unifiedSearch(query) {
+  if (!query.trim()) return [];
+
+  setUniState('Ищем по всем источникам…');
+  uniList.innerHTML = '';
+
+  const allResults = [];
+  await Promise.all(UNI_SOURCES.map(async (source) => {
+    try {
+      const results = await source.search(query);
+      for (const r of results) {
+        r.qualityKbps = r.qualityKbps || source.qualityKbps;
+        r.sourceName = source.name;
+        allResults.push(r);
+      }
+    } catch (error) {
+      console.warn(`Source ${source.name} failed:`, error);
+    }
+  }));
+
+  // Дедупликация: по ключу исполнитель:::название, оставляем наилучшее качество
+  const byKey = new Map();
+  for (const r of allResults) {
+    const key = normalizeUniKey(r.artist, r.title);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, r);
+    } else if (r.qualityKbps > existing.qualityKbps) {
+      byKey.set(key, r);
+    } else if (r.qualityKbps === existing.qualityKbps && r.source === 'Zaycev') {
+      // При равном качестве предпочитаем Zaycev (надёжнее)
+      byKey.set(key, r);
+    }
+  }
+
+  const deduped = Array.from(byKey.values())
+    .sort((a, b) => b.qualityKbps - a.qualityKbps)
+    .slice(0, 30);
+
+  renderUniTracks(deduped);
+  setUniState(`${IS_RU ? 'Найдено' : 'Found'}: ${deduped.length}`, deduped.length ? 'success' : 'empty');
+  return deduped;
+}
+
+/* ---------- Отрисовка результатов ---------- */
+
+function renderUniTracks(tracks) {
+  if (!uniList) return;
+  uniList.innerHTML = '';
+  if (!tracks.length) {
+    setUniState('Ничего не найдено', 'empty');
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  tracks.forEach((track) => {
+    const li = document.createElement('li');
+    li.className = 'zaycev-item';
+
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'zaycev-play';
+    play.textContent = 'Слушать';
+    play.addEventListener('click', () => playUniTrack(track));
+
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'zaycev-download';
+    download.textContent = IS_RU ? 'Скачать' : 'Download';
+    download.title = `${track.artist} - ${track.title}`;
+    download.addEventListener('click', () => downloadUniTrack(track));
+
+    const meta = document.createElement('div');
+    meta.className = 'zaycev-meta';
+    const titleEl = document.createElement('button');
+    titleEl.type = 'button';
+    titleEl.className = 'zaycev-title';
+    titleEl.textContent = track.title || 'Трек';
+    titleEl.addEventListener('click', () => {
+      closeUni();
+      void playUniTrack(track);
+    });
+    const artistEl = document.createElement('div');
+    artistEl.className = 'zaycev-artist';
+    artistEl.textContent = `${track.artist} · ${track.sourceName}`;
+    const infoEl = document.createElement('div');
+    infoEl.className = 'zaycev-info';
+    infoEl.textContent = [
+      track.qualityKbps ? `${track.qualityKbps} кбит/с` : '',
+      track.duration ? formatTime(track.duration) : '',
+    ].filter(Boolean).join(' · ');
+    meta.append(titleEl, artistEl, infoEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'zaycev-item-actions';
+    actions.append(play, download);
+    li.append(actions, meta);
+    fragment.appendChild(li);
+  });
+  uniList.appendChild(fragment);
+}
+
+/* ---------- Воспроизведение трека из универсального поиска ---------- */
+
+async function playUniTrack(track) {
+  setUniState('Загружаем…', 'loading');
+  try {
+    const audioUrl = await fetchUniAudioUrl(track);
+    if (!audioUrl) throw new Error('Нет ссылки на аудио');
+
+    const id = `uni-${Date.now()}`;
+    const record = {
+      id,
+      name: `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`,
+      title: track.title,
+      artist: track.artist || track.sourceName || 'Unknown',
+      size: 0,
+      type: 'audio/mpeg',
+      duration: track.duration || 0,
+      addedAt: Date.now(),
+      uni: true,
+      uniSource: track.source,
+      uniSourceId: track.sourceId,
+      image: track.image || '',
+      sourceUrl: audioUrl,
+    };
+    state.tracks.unshift(record);
+    try { await db.put(STORE_TRACKS, record); } catch { /* ok */ }
+    state.queue = [id, ...state.queue];
+    renderLibrary();
+
+    audio.src = audioUrl;
+    loadedTrackId = id;
+    state.currentId = id;
+    renderPlayer(record);
+    await audio.play();
+    setUniState('Слушаем', 'success');
+    closeUni();
+  } catch (error) {
+    console.warn('Не удалось прослушать трек', error);
+    setUniState(IS_RU ? 'Не удалось загрузить трек' : 'Could not load track', 'error');
+  }
+}
+
+/* ---------- Скачивание наилучшего качества ---------- */
+
+async function downloadUniTrack(track) {
+  const key = track.id;
+  if (UNI_STATE.activeDownloads.has(key)) return;
+  setUniState(`Скачиваем: ${track.title}`, 'loading');
+
+  const abort = new AbortController();
+  UNI_STATE.abortControllers.set(key, abort);
+
+  try {
+    const audioUrl = await fetchUniAudioUrl(track, abort.signal);
+    if (!audioUrl) throw new Error('Нет ссылки на аудио');
+
+    const res = await fetch(audioUrl, { credentials: 'omit', signal: abort.signal });
+    if (!res.ok) throw new Error(`audio fetch ${res.status}`);
+    const blob = await res.blob();
+
+    const downloadName = `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`;
+    saveDownloadedFile(blob, downloadName, 'uni');
+
+    const id = `uni-dl-${Date.now()}`;
+    const record = {
+      id,
+      name: downloadName,
+      title: track.title,
+      artist: track.artist || track.sourceName || 'Unknown',
+      size: blob.size,
+      type: blob.type || 'audio/mpeg',
+      duration: track.duration || 0,
+      addedAt: Date.now(),
+      uni: true,
+      uniSource: track.source,
+      uniSourceId: track.sourceId,
+      image: track.image || '',
+    };
+    state.tracks.unshift(record);
+    state.queue = [id, ...state.queue];
+    await db.put(STORE_TRACKS, record);
+    await db.put(STORE_BLOBS, blob, id);
+    renderLibrary();
+    setUniState(IS_RU ? 'Скачано и добавлено в медиатеку' : 'Downloaded and added to library', 'success');
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.warn('Не удалось скачать трек', error);
+    setUniState(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 'error');
+  } finally {
+    UNI_STATE.activeDownloads.delete(key);
+    UNI_STATE.abortControllers.delete(key);
+  }
+}
+
+async function fetchUniAudioUrl(track, signal = null) {
+  // Zaycev: используем существующий получение ссылки на скачивание
+  if (track.zaycevTrackId) {
+    try {
+      return await fetchZaycevDownloadUrl(track.zaycevTrackId);
+    } catch (error) {
+      console.warn('Zaycev download URL failed:', error);
+    }
+  }
+  // Прямая ссылка на скачивание (Internet Archive и др.)
+  if (track.downloadUrl) {
+    try {
+      // Проверяем, что ссылка доступна (HEAD или GET с диапазоном)
+      const res = await fetch(track.downloadUrl, { method: 'HEAD', credentials: 'omit', signal });
+      if (res.ok) return track.downloadUrl;
+    } catch {
+      // HEAD может не поддерживаться — пробуем GET
+    }
+    return track.downloadUrl;
+  }
+  // SoundCloud / Bandcamp: ссылка на страницу, не на файл — пробуем через Worker
+  if (track.downloadUrl && (track.source === 'SoundCloud' || track.source === 'Bandcamp')) {
+    if (YANDEX_WORKER_URL) {
+      try {
+        return `${YANDEX_WORKER_URL}/proxy-audio?url=${encodeURIComponent(track.downloadUrl)}`;
+      } catch { /* fall through */ }
+    }
+  }
+  return null;
+}
+
+function cancelUniDownloads() {
+  for (const [key, abort] of UNI_STATE.abortControllers) {
+    abort.abort();
+  }
+  UNI_STATE.activeDownloads.clear();
+  UNI_STATE.abortControllers.clear();
+  setUniState(IS_RU ? 'Отменено пользователем' : 'Cancelled by user', 'loading');
+}
+
+/* ================= Режимы ================= */
+
+async function clearLibrary() {
   if (!state.tracks.length) return;
   const confirmed = window.confirm(IS_RU ? 'Удалить всю музыку из медиатеки? Файлы в «Файлах» останутся.' : 'Delete all music from the library? Files in the "Files" app will remain.');
   if (!confirmed) return;
@@ -2718,6 +3179,19 @@ function bindEvents() {
       if (yandexToken) yandexLoadPlaylists();
       else yandexConnect();
     }
+  });
+
+  uniBtn.addEventListener('click', openUni);
+  uniClose.addEventListener('click', closeUni);
+  uniSheet.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeUni();
+  });
+  uniGo.addEventListener('click', () => unifiedSearch(uniInput.value));
+  uniInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') unifiedSearch(uniInput.value);
   });
 
   list.addEventListener('click', (event) => {
