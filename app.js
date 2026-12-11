@@ -233,7 +233,6 @@ const playerTitle = document.getElementById('pTitle');
 const playerArtist = document.getElementById('pArtist');
 const playBtn = document.getElementById('playBtn');
 const nextBtn = document.getElementById('nextBtn');
-const playerActionBtn = document.getElementById('playerActionBtn');
 
 const nowPlaying = document.getElementById('nowPlaying');
 const npBg = document.getElementById('npBg');
@@ -250,6 +249,8 @@ const npShuffle = document.getElementById('npShuffle');
 const npRepeat = document.getElementById('npRepeat');
 const npClose = document.getElementById('npClose');
 const npDelete = document.getElementById('npDelete');
+const npDeleteIconDownload = npDelete.querySelector('.np-icon-download');
+const npDeleteIconTrash = npDelete.querySelector('.np-icon-trash');
 
 const toastElement = document.getElementById('toast');
 const progress = document.getElementById('progress');
@@ -265,7 +266,6 @@ const uniGo = document.getElementById('uniGo');
 const uniState = document.getElementById('uniState');
 const uniList = document.getElementById('uniList');
 
-const PLAYER_DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
 
 /* ================= Утилиты ================= */
 
@@ -608,12 +608,15 @@ function updateSeekUI(current, duration) {
 }
 
 function setPlayerAction(downloaded, busy = false, visible = true) {
-  playerActionBtn.hidden = !visible;
-  playerActionBtn.disabled = busy || !visible;
-  playerActionBtn.classList.toggle('busy', busy);
-  playerActionBtn.innerHTML = PLAYER_DOWNLOAD_ICON;
-  playerActionBtn.setAttribute('aria-label', 'Скачать');
-  playerActionBtn.title = busy ? 'Подготавливаем файл…' : 'Скачать';
+  const showDownload = !downloaded;
+  npDeleteIconDownload.style.display = showDownload ? '' : 'none';
+  npDeleteIconTrash.style.display = showDownload ? 'none' : '';
+  npDelete.setAttribute('aria-label', downloaded ? 'Удалить' : 'Скачать');
+  npDelete.title = busy ? 'Подготавливаем файл…' : (downloaded ? 'Удалить' : 'Скачать');
+  npDelete.disabled = busy;
+  npDelete.hidden = !visible;
+  npDelete.classList.toggle('busy', busy);
+  npDelete.dataset.downloaded = downloaded ? 'true' : 'false';
 }
 
 let playerActionVersion = 0;
@@ -1039,6 +1042,12 @@ async function handlePlayerAction() {
   if (playerActionBusy) return;
   const id = state.currentId;
   if (!id) return;
+
+  const downloaded = await trackHasDownloadedBlob(id);
+  if (downloaded) {
+    await removeTrack(id);
+    return;
+  }
 
   playerActionBusy = true;
   setPlayerAction(false, true, true);
@@ -2718,17 +2727,12 @@ function bindEvents() {
   playBtn.addEventListener('click', togglePlay);
   npPlay.addEventListener('click', togglePlay);
   nextBtn.addEventListener('click', playNext);
-  playerActionBtn.addEventListener('click', handlePlayerAction);
   npNext.addEventListener('click', playNext);
   npPrev.addEventListener('click', playPrevious);
   npShuffle.addEventListener('click', toggleShuffle);
   npRepeat.addEventListener('click', cycleRepeat);
   npClose.addEventListener('click', closeNowPlaying);
-  npDelete.addEventListener('click', async () => {
-    const id = state.currentId;
-    if (!id) return;
-    await removeTrack(id);
-  });
+  npDelete.addEventListener('click', handlePlayerAction);
 
   miniPlayer.addEventListener('click', (event) => {
     if (event.target.closest('button')) return;
