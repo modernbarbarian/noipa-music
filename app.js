@@ -1943,7 +1943,7 @@ async function downloadZaycevTrack(track) {
 
 /* ================= Универсальный поиск и скачивание =================
    Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp,
-   Openverse. Результаты дедуплицируются по
+   Openverse, Hitmo. Результаты дедуплицируются по
    исполнителю+названию; скачивается наилучшее качество из доступных источников. */
 
 const UNI_STATE = {
@@ -1951,12 +1951,16 @@ const UNI_STATE = {
   abortControllers: new Map(),
 };
 
+// Тот же Cloudflare Worker, что проксирует YouTube-аудио для Video→MP3.
+const UNI_WORKER_BASE = String(YOUTUBE_API_BASES[0] || '').replace(/\/+$/, '');
+
 const UNI_SOURCES = [
   { name: 'Internet Archive', search: searchInternetArchive, qualityKbps: 192 },
   { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
   { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
   { name: 'Bandcamp', search: searchBandcamp, qualityKbps: 128 },
   { name: 'Openverse', search: searchOpenverse, qualityKbps: 128 },
+  { name: 'Hitmo', search: searchHitmo, qualityKbps: 128 },
 ];
 
 function setUniState(message, kind = 'loading') {
@@ -2010,39 +2014,6 @@ async function fetchWithTimeout(url, opts = {}, ms = 15000) {
     return res;
   } finally {
     clearTimeout(timeout);
-  }
-}
-
-/* ---------- YouTube (unified wrapper) ---------- */
-
-async function searchYouTubeUnified(query) {
-  try {
-    const data = await fetchYoutubeJson(`/search?q=${encodeURIComponent(query)}&filter=music_songs`);
-    const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
-    return items
-      .filter((item) => !item.type || item.type === 'stream')
-      .map((item) => {
-        const videoId = youtubeVideoIdFromUrl(item.url || item.id || item.sourceUrl || '');
-        if (!videoId) return null;
-        return {
-          id: `youtube-${videoId}`,
-          source: 'YouTube',
-          sourceId: videoId,
-          title: String(item.title || ''),
-          artist: String(item.uploaderName || item.uploader || item.channelName || item.artist || 'YouTube Music'),
-          duration: Number(item.duration) || 0,
-          qualityKbps: 256,
-          image: item.thumbnail || item.thumbnailUrl || item.image || '',
-          downloadUrl: youtubeWatchUrl(videoId),
-          thumbnail: item.thumbnail || item.thumbnailUrl || item.image || '',
-          youtubeId: videoId,
-        };
-      })
-      .filter(Boolean)
-      .slice(0, 15);
-  } catch (error) {
-    console.warn('YouTube unified search failed:', error);
-    return [];
   }
 }
 
@@ -2207,6 +2178,39 @@ async function searchOpenverse(query) {
   }
 }
 
+/* ---------- Hitmo (proxied search + audio) ---------- */
+
+async function searchHitmo(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return [];
+
+  try {
+    const res = await fetchWithTimeout(
+      `${UNI_WORKER_BASE}/hitmo-search?q=${encodeURIComponent(trimmed)}`,
+      { headers: { Accept: 'application/json' }, credentials: 'omit' },
+      15000,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (!Array.isArray(data.tracks)) return [];
+    return data.tracks
+      .filter((track) => track && typeof track.title === 'string' && track.title.trim())
+      .map((track) => ({
+        ...track,
+        title: String(track.title).trim(),
+        artist: String(track.artist || '').trim() || 'Hitmo',
+        source: 'Hitmo',
+        sourceName: 'Hitmo',
+        qualityKbps: Number(track.qualityKbps ?? track.bitrate) || 0,
+        duration: Number(track.duration) || 0,
+        size: Number(track.size) || 0,
+      }));
+  } catch (error) {
+    console.warn('Hitmo search failed:', error);
+    return [];
+  }
+}
+
 /* ---------- Universal search with deduplication ---------- */
 
 async function unifiedSearch(query) {
@@ -2216,6 +2220,7 @@ async function unifiedSearch(query) {
   uniList.innerHTML = '';
 
   const allResults = [];
+  let failedSources = 0;
   await Promise.all(UNI_SOURCES.map(async (source) => {
     try {
       const results = await source.search(query);
@@ -2225,6 +2230,7 @@ async function unifiedSearch(query) {
         allResults.push(r);
       }
     } catch (error) {
+      failedSources += 1;
       console.warn(`Source ${source.name} failed:`, error);
     }
   }));
@@ -2249,7 +2255,13 @@ async function unifiedSearch(query) {
     .slice(0, 30);
 
   renderUniTracks(deduped);
-  setUniState(`${IS_RU ? 'Найдено' : 'Found'}: ${deduped.length}`, deduped.length ? 'success' : 'empty');
+  const failedSuffix = failedSources
+    ? ` · ${IS_RU ? 'не ответили' : 'unavailable'}: ${failedSources}`
+    : '';
+  setUniState(
+    `${IS_RU ? 'Найдено' : 'Found'}: ${deduped.length}${failedSuffix}`,
+    deduped.length ? 'success' : 'empty',
+  );
   return deduped;
 }
 
@@ -2268,6 +2280,23 @@ function renderUniTracks(tracks) {
     const li = document.createElement('li');
     li.className = 'zaycev-item';
 
+    const artUrl = String(track.image || track.thumbnail || '').trim();
+    let thumb = null;
+    if (artUrl) {
+      thumb = document.createElement('img');
+      thumb.className = 'zaycev-thumb';
+      thumb.src = artUrl;
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+      thumb.decoding = 'async';
+      thumb.referrerPolicy = 'no-referrer';
+      thumb.addEventListener('error', () => {
+        thumb.remove();
+        li.classList.remove('has-art');
+      }, { once: true });
+      li.classList.add('has-art');
+    }
+
     const play = document.createElement('button');
     play.type = 'button';
     play.className = 'zaycev-play';
@@ -2279,7 +2308,8 @@ function renderUniTracks(tracks) {
     download.className = 'zaycev-download';
     download.textContent = IS_RU ? 'Скачать' : 'Download';
     download.title = `${track.artist} - ${track.title}`;
-    download.addEventListener('click', () => downloadUniTrack(track));
+    download.disabled = UNI_STATE.activeDownloads.has(track.id);
+    download.addEventListener('click', () => downloadUniTrack(track, download));
 
     const meta = document.createElement('div');
     meta.className = 'zaycev-meta';
@@ -2293,19 +2323,34 @@ function renderUniTracks(tracks) {
     });
     const artistEl = document.createElement('div');
     artistEl.className = 'zaycev-artist';
-    artistEl.textContent = `${track.artist} · ${track.sourceName}`;
+    artistEl.textContent = [track.artist, track.sourceName, track.version]
+      .filter(Boolean)
+      .join(' · ');
     const infoEl = document.createElement('div');
     infoEl.className = 'zaycev-info';
     infoEl.textContent = [
       track.qualityKbps ? `${track.qualityKbps} кбит/с` : '',
       track.duration ? formatTime(track.duration) : '',
+      track.size ? formatSize(track.size) : '',
     ].filter(Boolean).join(' · ');
     meta.append(titleEl, artistEl, infoEl);
+
+    const linkHref = String(track.artistUrl || track.sourceUrl || '').trim();
+    if (linkHref) {
+      const link = document.createElement('a');
+      link.className = 'zaycev-source-link';
+      link.href = linkHref;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = track.artistUrl ? 'Об исполнителе' : 'Источник';
+      meta.appendChild(link);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'zaycev-item-actions';
     actions.append(play, download);
-    li.append(actions, meta);
+    if (thumb) li.append(thumb, meta, actions);
+    else li.append(meta, actions);
     fragment.appendChild(li);
   });
   uniList.appendChild(fragment);
@@ -2316,7 +2361,7 @@ function renderUniTracks(tracks) {
 async function playUniTrack(track) {
   setUniState('Загружаем…', 'loading');
   try {
-    const audioUrl = await fetchUniAudioUrl(track);
+    const audioUrl = await fetchUniAudioUrl(track, null, 'play');
     if (!audioUrl) throw new Error('Нет ссылки на аудио');
 
     const id = `uni-${Date.now()}`;
@@ -2332,19 +2377,32 @@ async function playUniTrack(track) {
       uni: true,
       uniSource: track.source,
       uniSourceId: track.sourceId,
-      image: track.image || '',
+      image: track.image || track.thumbnail || '',
       sourceUrl: audioUrl,
+      source: track.source,
+      sourceName: track.sourceName || track.source,
+      qualityKbps: track.qualityKbps || track.bitrate || 0,
+      bitrate: track.bitrate || track.qualityKbps || 0,
+      version: track.version || '',
+      hitmoTrackId: track.hitmoTrackId,
+      downloadAvailable: track.downloadAvailable,
     };
-    state.tracks.unshift(record);
-    try { await db.put(STORE_TRACKS, record); } catch { /* ok */ }
-    state.queue = [id, ...state.queue];
-    renderLibrary();
 
+    // Прослушивание не добавляет трек в медиатеку и не требует IndexedDB:
+    // локальный файл появляется только после явного «Скачать».
+    audio.pause();
     audio.src = audioUrl;
+    audio.load();
     loadedTrackId = id;
     state.currentId = id;
     renderPlayer(record);
-    await audio.play();
+
+    try {
+      await audio.play();
+    } catch (error) {
+      audio.pause();
+      throw error;
+    }
     setUniState('Слушаем', 'success');
     closeUni();
   } catch (error) {
@@ -2355,26 +2413,44 @@ async function playUniTrack(track) {
 
 /* ---------- Скачивание наилучшего качества ---------- */
 
-async function downloadUniTrack(track) {
+async function downloadUniTrack(track, button = null) {
   const key = track.id;
   if (UNI_STATE.activeDownloads.has(key)) return;
+  UNI_STATE.activeDownloads.set(key, true);
   setUniState(`Скачиваем: ${track.title}`, 'loading');
 
   const abort = new AbortController();
   UNI_STATE.abortControllers.set(key, abort);
+  const originalButtonLabel = button ? button.textContent : '';
+  if (button) {
+    button.disabled = true;
+    button.textContent = IS_RU ? 'Скачиваем…' : 'Downloading…';
+  }
 
+  let insertedId = '';
   try {
-    const audioUrl = await fetchUniAudioUrl(track, abort.signal);
+    const audioUrl = await fetchUniAudioUrl(track, abort.signal, 'download');
     if (!audioUrl) throw new Error('Нет ссылки на аудио');
 
     const res = await fetch(audioUrl, { credentials: 'omit', signal: abort.signal });
     if (!res.ok) throw new Error(`audio fetch ${res.status}`);
+
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.startsWith('video/')
+      || contentType.startsWith('text/')
+      || contentType.startsWith('application/json')
+      || contentType.startsWith('application/xml')) {
+      throw new Error(`unsupported content type: ${contentType}`);
+    }
+
     const blob = await res.blob();
+    if (!blob.size) throw new Error('empty audio response');
 
-    const downloadName = `${track.artist ? `${track.artist} - ` : ''}${track.title}.mp3`;
-    saveDownloadedFile(blob, downloadName, 'uni');
+    const isHitmo = track.source === 'Hitmo' || track.sourceName === 'Hitmo' || track.hitmoTrackId;
+    if (isHitmo && !await hasMp3BlobSignature(blob)) throw new Error('response is not MP3 audio');
 
-    const id = `uni-dl-${Date.now()}`;
+    const downloadName = safeMp3Name(track.artist, track.title);
+    const id = `${isHitmo ? 'hitmo-dl' : 'uni-dl'}-${Date.now()}`;
     const record = {
       id,
       name: downloadName,
@@ -2385,27 +2461,75 @@ async function downloadUniTrack(track) {
       duration: track.duration || 0,
       addedAt: Date.now(),
       uni: true,
-      uniSource: track.source,
-      uniSourceId: track.sourceId,
-      image: track.image || '',
+      uniSource: track.source || 'Hitmo',
+      uniSourceId: track.sourceId || '',
+      source: track.source || 'Hitmo',
+      sourceName: track.sourceName || track.source || 'Hitmo',
+      sourceUrl: audioUrl,
+      image: track.image || track.thumbnail || '',
+      qualityKbps: track.qualityKbps || track.bitrate || 0,
+      bitrate: track.bitrate || track.qualityKbps || 0,
+      version: track.version || '',
+      hitmoTrackId: track.hitmoTrackId,
+      downloadAvailable: track.downloadAvailable,
     };
+
+    await db.put(STORE_TRACKS, record);
+    try {
+      await db.put(STORE_BLOBS, blob, id);
+    } catch (error) {
+      await db.delete(STORE_TRACKS, id).catch(() => {});
+      throw error;
+    }
+    insertedId = id;
+
     state.tracks.unshift(record);
     state.queue = [id, ...state.queue];
-    await db.put(STORE_TRACKS, record);
-    await db.put(STORE_BLOBS, blob, id);
     renderLibrary();
+
+    try {
+      saveDownloadedFile(blob, downloadName, 'uni');
+    } catch (error) {
+      await db.delete(STORE_TRACKS, id).catch(() => {});
+      await db.delete(STORE_BLOBS, id).catch(() => {});
+      state.tracks = state.tracks.filter((item) => item.id !== id);
+      state.queue = state.queue.filter((queuedId) => queuedId !== id);
+      insertedId = '';
+      renderLibrary();
+      throw error;
+    }
+
     setUniState(IS_RU ? 'Скачано и добавлено в медиатеку' : 'Downloaded and added to library', 'success');
   } catch (error) {
+    if (insertedId) {
+      await db.delete(STORE_TRACKS, insertedId).catch(() => {});
+      await db.delete(STORE_BLOBS, insertedId).catch(() => {});
+      state.tracks = state.tracks.filter((item) => item.id !== insertedId);
+      state.queue = state.queue.filter((queuedId) => queuedId !== insertedId);
+      renderLibrary();
+    }
     if (error.name === 'AbortError') return;
     console.warn('Не удалось скачать трек', error);
     setUniState(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 'error');
   } finally {
     UNI_STATE.activeDownloads.delete(key);
     UNI_STATE.abortControllers.delete(key);
+    if (button && button.isConnected) {
+      button.disabled = false;
+      button.textContent = originalButtonLabel;
+    }
   }
 }
 
-async function fetchUniAudioUrl(track, signal = null) {
+async function fetchUniAudioUrl(track, signal = null, prefer = 'download') {
+  // Hitmo: только через Worker; прямые CDN-ссылки не проходят CORS.
+  if (track.source === 'Hitmo' || track.sourceName === 'Hitmo' || track.hitmoTrackId) {
+    const target = prefer === 'play'
+      ? (track.playUrl || track.downloadUrl || '')
+      : (track.downloadUrl || track.playUrl || '');
+    if (!target) return null;
+    return `${UNI_WORKER_BASE}/hitmo-download?url=${encodeURIComponent(target)}`;
+  }
   // Zaycev: используем существующий получение ссылки на скачивание
   if (track.zaycevTrackId) {
     try {

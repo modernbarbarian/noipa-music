@@ -1,7 +1,7 @@
 // Cloudflare Worker: Noipa Music Audio Proxy
-// Прокси-сервер для YouTube аудио (Piped API + Invidious).
-// Проксирует метаданные и фактические аудиопотоки через Cloudflare,
-// чтобы обойти блокировку прямых запросов к googlevideo.com из браузера.
+// Прокси для YouTube (Piped API + Invidious) и Hitmo (поиск + MP3).
+// Проксирует метаданные и аудиопотоки через Cloudflare, чтобы обойти
+// блокировку прямых браузерных запросов и CORS.
 
 const PIPED_MIRRORS = [
   'https://pipedapi.ducks.party',
@@ -24,6 +24,22 @@ const INVIDIOUS_INSTANCES = [
 
 const API_TIMEOUT_MS = 20000;
 
+// Hitmo proxy configuration. Hitmo blocks Cloudflare egress on the search page,
+// so search falls back to Yandex Turbo (and then Google Translate); audio hosts are direct.
+const HITMO_BASE_URL = 'https://music.hitmo.net';
+const HITMO_TURBO_BASE_URL = 'https://translated.turbopages.org/proxy_u/ru-en.en/https/music.hitmo.net';
+const HITMO_TRANSLATE_BASE_URL = 'https://music-hitmo-net.translate.goog';
+const HITMO_TIMEOUT_MS = 20000;
+const HITMO_SEARCH_LIMIT = 10;
+const HITMO_QUERY_MAX_LENGTH = 200;
+const HITMO_DOWNLOAD_HOST_RE = /^[pd]\d+\.hitmo\.net$/;
+const HITMO_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Range',
+  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified, Content-Disposition, Content-Type',
+};
+
 // ---------- Response helpers ----------
 
 function jsonResponse(data, options = {}) {
@@ -38,6 +54,357 @@ function jsonResponse(data, options = {}) {
       ...(options.headers || {}),
     },
   });
+}
+
+// ---------- Hitmo response helpers ----------
+
+function hitmoJsonResponse(data, options = {}) {
+  return jsonResponse(data, {
+    ...options,
+    headers: {
+      ...HITMO_CORS_HEADERS,
+      'Cache-Control': 'no-store',
+      ...(options.headers || {}),
+    },
+  });
+}
+
+function hitmoOptionsResponse() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...HITMO_CORS_HEADERS,
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+// ---------- Hitmo URL / content validation ----------
+
+function isAllowedHitmoAudioUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password || parsed.hash) return false;
+
+  const hostname = parsed.hostname.toLowerCase();
+  if (!HITMO_DOWNLOAD_HOST_RE.test(hostname)) return false;
+  return parsed.pathname.toLowerCase().endsWith('.mp3');
+}
+
+function hitmoContentType(value) {
+  return String(value || '').toLowerCase().split(';')[0].trim();
+}
+
+function isHitmoAudioContentType(value) {
+  const type = hitmoContentType(value);
+  return type.startsWith('audio/') || type === 'application/octet-stream';
+}
+
+function isHitmoIncompatibleContentType(value) {
+  const type = hitmoContentType(value);
+  return !type
+    || type.startsWith('video/')
+    || type.startsWith('text/')
+    || type === 'application/json'
+    || type === 'application/xml';
+}
+
+// ---------- Hitmo search normalization ----------
+
+function normalizeHitmoTrack(item) {
+  if (!item || typeof item !== 'object') return null;
+
+  const title = String(item.title || '').trim();
+  const rawId = item.fileId ?? item.id;
+  if (!title || rawId === undefined || rawId === null || String(rawId).trim() === '') return null;
+
+  const sourceId = String(rawId);
+  const numericId = Number(sourceId);
+  const duration = Number(item.duration) || 0;
+  const bitrate = Number(item.bitrate) || 0;
+  const size = Number(item.size) || 0;
+  const playRaw = typeof item.play === 'string' ? item.play.trim() : '';
+  const downloadRaw = typeof item.download === 'string' ? item.download.trim() : '';
+  const play = isAllowedHitmoAudioUrl(playRaw) ? playRaw : '';
+  const download = isAllowedHitmoAudioUrl(downloadRaw) ? downloadRaw : '';
+  const downloadUrl = download || play;
+  const playUrl = play || download;
+  const artistSlug = String(item.artistSlug || '').trim();
+  const imageUrl = item.imageInfo && typeof item.imageInfo.imageUrl === 'string'
+    ? item.imageInfo.imageUrl
+    : '';
+  const artist = String(item.artist || '').trim() || 'Hitmo';
+
+  return {
+    id: `hitmo-${sourceId}`,
+    source: 'Hitmo',
+    sourceName: 'Hitmo',
+    sourceId,
+    hitmoTrackId: Number.isFinite(numericId) ? numericId : sourceId,
+    fileId: Number.isFinite(numericId) ? numericId : sourceId,
+    title,
+    artist,
+    version: String(item.version || ''),
+    duration,
+    durationSeconds: duration,
+    qualityKbps: bitrate,
+    bitrate,
+    size,
+    image: imageUrl,
+    thumbnail: imageUrl,
+    downloadUrl,
+    playUrl,
+    downloadAvailable: Boolean(downloadUrl),
+    sourceUrl: `${HITMO_BASE_URL}/`,
+    artistSlug,
+    artistUrl: artistSlug ? `${HITMO_BASE_URL}/artist/${encodeURIComponent(artistSlug)}` : '',
+    artistCollection: item.artistCollection ?? null,
+    trackProvider: Array.isArray(item.trackProvider) ? item.trackProvider : [],
+    foreign: Boolean(item.foreign),
+  };
+}
+
+function hitmoHtmlItems(html) {
+  if (typeof html !== 'string' || !html) return null;
+
+  const pushRe = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+  let flight = '';
+  let match;
+  while ((match = pushRe.exec(html))) {
+    try {
+      flight += JSON.parse(match[1]);
+    } catch {
+      // Ignore malformed Flight chunks; the list may still be in another chunk.
+    }
+  }
+
+  const marker = '"list":[';
+  const markerIndex = flight.indexOf(marker);
+  if (markerIndex < 0) return null;
+
+  const start = markerIndex + marker.length - 1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < flight.length; i += 1) {
+    const ch = flight[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '[' || ch === '{') depth += 1;
+    else if (ch === ']' || ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(flight.slice(start, i + 1));
+          return Array.isArray(parsed) ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function hitmoDelay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function searchHitmoWorker(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return [];
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
+  const encodedQuery = encodeURIComponent(trimmed.toLowerCase());
+  const upstreamUrl = `${HITMO_BASE_URL}/search/${encodedQuery}`;
+
+  try {
+    const headers = {
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+    };
+    const request = (url) => fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      credentials: 'omit',
+      signal: controller.signal,
+      headers,
+    });
+
+    let response = await request(upstreamUrl);
+    const statuses = [response.status];
+
+    if (!response.ok) {
+      await hitmoDelay(250);
+      response = await request(`${HITMO_TURBO_BASE_URL}/search/${encodedQuery}`);
+      statuses.push(response.status);
+    }
+
+    if (!response.ok) {
+      await hitmoDelay(500);
+      const translatedUrl = `${HITMO_TRANSLATE_BASE_URL}/search/${encodedQuery}?_x_tr_sl=ru&_x_tr_tl=en&_x_tr_hl=en`;
+      response = await request(translatedUrl);
+      statuses.push(response.status);
+    }
+
+    if (!response.ok) throw new Error(`Hitmo upstream HTTP ${statuses.join('/')}`);
+
+    const items = hitmoHtmlItems(await response.text());
+    if (!items) throw new Error('Invalid Hitmo HTML response');
+
+    return items
+      .map(normalizeHitmoTrack)
+      .filter(Boolean)
+      .slice(0, HITMO_SEARCH_LIMIT);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function hitmoStreamHeaders(upstream, contentType) {
+  const headers = new Headers(HITMO_CORS_HEADERS);
+  const copy = (name, fallback = '') => {
+    const value = upstream.headers.get(name) || fallback;
+    if (value) headers.set(name, value);
+  };
+
+  headers.set('Content-Type', contentType || 'audio/mpeg');
+  copy('Content-Length');
+  copy('Content-Range');
+  copy('Accept-Ranges');
+  copy('Content-Disposition');
+  copy('ETag');
+  copy('Last-Modified');
+  copy('Cache-Control', 'no-store');
+  return headers;
+}
+
+async function handleHitmoSearch(url) {
+  const query = String(url.searchParams.get('q') || '').trim();
+  if (!query) return hitmoJsonResponse({ tracks: [] });
+  if (query.length > HITMO_QUERY_MAX_LENGTH) {
+    return hitmoJsonResponse(
+      { error: 'query too long', tracks: [] },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const tracks = await searchHitmoWorker(query);
+    return hitmoJsonResponse({ tracks });
+  } catch (error) {
+    console.error('Hitmo search failed:', error);
+    return hitmoJsonResponse(
+      { error: 'Hitmo search failed', tracks: [] },
+      { status: 502 },
+    );
+  }
+}
+
+async function handleHitmoDownload(request, url) {
+  const targetUrl = String(url.searchParams.get('url') || '').trim();
+  if (!targetUrl) {
+    return hitmoJsonResponse({ error: 'url parameter required' }, { status: 400 });
+  }
+  if (!isAllowedHitmoAudioUrl(targetUrl)) {
+    return hitmoJsonResponse({ error: 'URL is not allowed' }, { status: 400 });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
+  const requestHeaders = {
+    'Accept': 'audio/mpeg,audio/*;q=0.9,*/*;q=0.1',
+    'Referer': `${HITMO_BASE_URL}/`,
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+  };
+
+  for (const name of ['range', 'if-range', 'if-none-match', 'if-modified-since']) {
+    const value = request.headers.get(name);
+    if (value) requestHeaders[name] = value;
+  }
+
+  try {
+    let upstream = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        upstream = await fetch(targetUrl, {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+          redirect: 'manual',
+          credentials: 'omit',
+          signal: controller.signal,
+          headers: requestHeaders,
+        });
+        if (upstream.ok || upstream.status === 416 || upstream.status < 500 || attempt === 1) break;
+        if (upstream.body) await upstream.body.cancel().catch(() => {});
+        await hitmoDelay(250);
+      } catch (error) {
+        if (attempt === 1) throw error;
+        await hitmoDelay(250);
+      }
+    }
+    if (!upstream) throw new Error('Hitmo upstream unavailable');
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      if (upstream.body) await upstream.body.cancel().catch(() => {});
+      return hitmoJsonResponse({ error: 'Upstream redirect rejected' }, { status: 502 });
+    }
+
+    const contentType = hitmoContentType(upstream.headers.get('content-type'));
+    if (!upstream.ok) {
+      if (upstream.body) await upstream.body.cancel().catch(() => {});
+      if (upstream.status === 416) {
+        return new Response(null, {
+          status: 416,
+          headers: hitmoStreamHeaders(upstream, contentType || 'audio/mpeg'),
+        });
+      }
+      return hitmoJsonResponse(
+        { error: `Upstream returned ${upstream.status}` },
+        { status: 502 },
+      );
+    }
+
+    if (isHitmoIncompatibleContentType(contentType) || !isHitmoAudioContentType(contentType)) {
+      if (upstream.body) await upstream.body.cancel().catch(() => {});
+      return hitmoJsonResponse(
+        { error: 'Upstream content is not audio' },
+        { status: 502 },
+      );
+    }
+
+    const headers = hitmoStreamHeaders(upstream, contentType);
+    if (request.method === 'HEAD') {
+      if (upstream.body) await upstream.body.cancel().catch(() => {});
+      return new Response(null, { status: upstream.status, headers });
+    }
+
+    return new Response(upstream.body, { status: upstream.status, headers });
+  } catch (error) {
+    return hitmoJsonResponse(
+      { error: `Hitmo proxy failed: ${error.message || 'unknown'}` },
+      { status: 502 },
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ---------- Invidious → Piped format conversion ----------
@@ -134,8 +501,14 @@ async function fetchJsonWithFallback(urls, options = {}) {
 
 export default {
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
     // CORS preflight
     if (request.method === 'OPTIONS') {
+      if (path === '/hitmo-search' || path === '/hitmo-download') {
+        return hitmoOptionsResponse();
+      }
       return new Response(null, {
         status: 204,
         headers: {
@@ -146,8 +519,21 @@ export default {
       });
     }
 
-    const url = new URL(request.url);
-    const path = url.pathname;
+    // Hitmo search: GET /hitmo-search?q=...
+    if (path === '/hitmo-search') {
+      if (request.method !== 'GET') {
+        return hitmoJsonResponse({ error: 'Method not allowed', tracks: [] }, { status: 405 });
+      }
+      return handleHitmoSearch(url);
+    }
+
+    // Hitmo audio proxy: GET/HEAD /hitmo-download?url=<encoded Hitmo MP3 URL>
+    if (path === '/hitmo-download') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return hitmoJsonResponse({ error: 'Method not allowed' }, { status: 405 });
+      }
+      return handleHitmoDownload(request, url);
+    }
 
     // Health check
     if (path === '/' || path === '') {
