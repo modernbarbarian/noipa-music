@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Медиатека</title>
   <meta name="description" content="Локальный музыкальный плеер: музыка хранится в телефоне и играет без интернета.">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -86,10 +86,6 @@
     </section>
 
     <ul class="list" id="list" aria-label="Песни"></ul>
-
-    <div class="clear-wrap" id="clearWrap" hidden>
-      <button class="link-btn" id="clearBtn" type="button">Очистить медиатеку</button>
-    </div>
 
     <p class="no-results" id="noResults" hidden>Ничего не найдено</p>
   </main>
@@ -195,6 +191,16 @@
           <path d="M4 18.5h13a3 3 0 0 0 3-3v-1"/>
         </svg>
         <span class="repeat-one" aria-hidden="true">1</span>
+      </button>
+
+      <button class="np-ctrl" id="npDelete" type="button" aria-label="Удалить песню">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/>
+          <path d="M8 6V4h8v2"/>
+          <path d="M19 6l-1 14H6L5 6"/>
+          <path d="M10 11v6"/>
+          <path d="M14 11v6"/>
+        </svg>
       </button>
     </div>
   </section>

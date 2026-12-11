@@ -220,7 +220,6 @@ const audio = document.getElementById('audio');
 const list = document.getElementById('list');
 const empty = document.getElementById('empty');
 const noResults = document.getElementById('noResults');
-const clearWrap = document.getElementById('clearWrap');
 const searchWrap = document.getElementById('searchWrap');
 const searchInput = document.getElementById('search');
 const stats = document.getElementById('stats');
@@ -250,11 +249,11 @@ const npNext = document.getElementById('npNext');
 const npShuffle = document.getElementById('npShuffle');
 const npRepeat = document.getElementById('npRepeat');
 const npClose = document.getElementById('npClose');
+const npDelete = document.getElementById('npDelete');
 
 const toastElement = document.getElementById('toast');
 const progress = document.getElementById('progress');
 const progressText = document.getElementById('progressText');
-const clearBtn = document.getElementById('clearBtn');
 const addBtn = document.getElementById('addBtn');
 const addBtn2 = document.getElementById('addBtn2');
 
@@ -266,9 +265,7 @@ const uniGo = document.getElementById('uniGo');
 const uniState = document.getElementById('uniState');
 const uniList = document.getElementById('uniList');
 
-const MORE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 const PLAYER_DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
-const PLAYER_TRASH_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 
 /* ================= Утилиты ================= */
 
@@ -547,13 +544,7 @@ function createTrackRow(track) {
 
   main.append(art, text, duration);
 
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.className = 'track-del';
-  remove.setAttribute('aria-label', t('ariaRemoveTrack', { t: track.title || track.name }));
-  remove.innerHTML = MORE_ICON;
-
-  item.append(main, remove);
+  item.append(main);
   return item;
 }
 
@@ -563,7 +554,6 @@ function renderLibrary() {
 
   empty.hidden = total > 0;
   searchWrap.hidden = total === 0;
-  clearWrap.hidden = total === 0;
   sectionTitle.hidden = total === 0;
   noResults.hidden = !(total > 0 && tracks.length === 0);
   list.hidden = tracks.length === 0;
@@ -620,12 +610,10 @@ function updateSeekUI(current, duration) {
 function setPlayerAction(downloaded, busy = false, visible = true) {
   playerActionBtn.hidden = !visible;
   playerActionBtn.disabled = busy || !visible;
-  playerActionBtn.dataset.downloaded = downloaded ? 'true' : 'false';
   playerActionBtn.classList.toggle('busy', busy);
-  playerActionBtn.innerHTML = downloaded ? PLAYER_TRASH_ICON : PLAYER_DOWNLOAD_ICON;
-  const label = downloaded ? 'Удалить' : 'Скачать';
-  playerActionBtn.setAttribute('aria-label', label);
-  playerActionBtn.title = busy ? 'Подготавливаем файл…' : label;
+  playerActionBtn.innerHTML = PLAYER_DOWNLOAD_ICON;
+  playerActionBtn.setAttribute('aria-label', 'Скачать');
+  playerActionBtn.title = busy ? 'Подготавливаем файл…' : 'Скачать';
 }
 
 let playerActionVersion = 0;
@@ -1053,19 +1041,14 @@ async function handlePlayerAction() {
   if (!id) return;
 
   playerActionBusy = true;
-  const downloaded = await trackHasDownloadedBlob(id);
-  setPlayerAction(downloaded, true, true);
+  setPlayerAction(false, true, true);
 
   try {
-    if (downloaded) {
-      await removeTrack(id);
-    } else {
-      await downloadCurrentTrack();
-    }
+    await downloadCurrentTrack();
   } catch (error) {
     if (error && error.name === 'AbortError') return;
     console.error('Не удалось обработать файл', error);
-    showToast(downloaded ? 'Не удалось удалить песню' : 'Не удалось скачать трек');
+    showToast('Не удалось скачать трек');
   } finally {
     playerActionBusy = false;
     await refreshPlayerAction();
@@ -2213,6 +2196,12 @@ async function searchHitmo(query) {
 
 /* ---------- Universal search with deduplication ---------- */
 
+function isHitmoTrack(track) {
+  if (!track) return false;
+  if (track.hitmoTrackId !== undefined && track.hitmoTrackId !== null && String(track.hitmoTrackId).trim() !== '') return true;
+  return ['source', 'sourceName', 'uniSource'].some((key) => String(track[key] || '').replace(/\s+/g, ' ').trim() === 'Hitmo');
+}
+
 async function unifiedSearch(query) {
   if (!query.trim()) return [];
 
@@ -2235,24 +2224,39 @@ async function unifiedSearch(query) {
     }
   }));
 
-  // Дедупликация: по ключу исполнитель:::название, оставляем наилучшее качество
+  // Дедупликация: по ключу исполнитель:::название; Hitmo имеет приоритет, остальные — лучшее качество
   const byKey = new Map();
   for (const r of allResults) {
     const key = normalizeUniKey(r.artist, r.title);
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, r);
-    } else if (r.qualityKbps > existing.qualityKbps) {
-      byKey.set(key, r);
-    } else if (r.qualityKbps === existing.qualityKbps && r.source === 'Zaycev') {
-      // При равном качестве предпочитаем Zaycev (надёжнее)
-      byKey.set(key, r);
+    } else {
+      const rHitmo = isHitmoTrack(r);
+      const existingHitmo = isHitmoTrack(existing);
+      const rQuality = Number(r.qualityKbps) || 0;
+      const existingQuality = Number(existing.qualityKbps) || 0;
+
+      if (rHitmo && !existingHitmo) {
+        byKey.set(key, r);
+      } else if (existingHitmo && !rHitmo) {
+        // Keep Hitmo ahead of other sources for the same artist/title.
+      } else if (rQuality > existingQuality) {
+        byKey.set(key, r);
+      } else if (rQuality === existingQuality && !rHitmo && !existingHitmo && r.source === 'Zaycev') {
+        // При равном качестве предпочитаем Zaycev (надёжнее)
+        byKey.set(key, r);
+      }
     }
   }
 
   const deduped = Array.from(byKey.values())
-    .sort((a, b) => b.qualityKbps - a.qualityKbps)
-    .slice(0, 30);
+    .sort((a, b) => {
+      const aHitmo = isHitmoTrack(a);
+      const bHitmo = isHitmoTrack(b);
+      if (aHitmo !== bHitmo) return aHitmo ? -1 : 1;
+      return (Number(b.qualityKbps) || 0) - (Number(a.qualityKbps) || 0);
+    });
 
   renderUniTracks(deduped);
   const failedSuffix = failedSources
@@ -2687,8 +2691,6 @@ function bindEvents() {
     if (files.length) importFiles(files);
   });
 
-  clearBtn.addEventListener('click', clearLibrary);
-
   uniBtn.addEventListener('click', openUni);
   uniClose.addEventListener('click', closeUni);
   uniSheet.addEventListener('keydown', (event) => {
@@ -2703,13 +2705,6 @@ function bindEvents() {
   });
 
   list.addEventListener('click', (event) => {
-    const removeButton = event.target.closest('.track-del');
-    if (removeButton) {
-      const item = removeButton.closest('.track');
-      if (item) removeTrack(item.dataset.id);
-      return;
-    }
-
     const item = event.target.closest('.track');
     if (!item) return;
     const id = item.dataset.id;
@@ -2729,6 +2724,11 @@ function bindEvents() {
   npShuffle.addEventListener('click', toggleShuffle);
   npRepeat.addEventListener('click', cycleRepeat);
   npClose.addEventListener('click', closeNowPlaying);
+  npDelete.addEventListener('click', async () => {
+    const id = state.currentId;
+    if (!id) return;
+    await removeTrack(id);
+  });
 
   miniPlayer.addEventListener('click', (event) => {
     if (event.target.closest('button')) return;
@@ -2790,38 +2790,77 @@ function bindEvents() {
     });
   }
 
-  /* ---------- Свайп влево для удаления трека ---------- */
+  /* ---------- Свайп вправо для удаления трека ---------- */
 
   let touchStartX = 0;
   let touchCurrentX = 0;
   let swipeTrackItem = null;
+  let swipeIndicator = null;
+  let swipeMaxDelta = 0;
+
+  function ensureSwipeIndicator() {
+    if (swipeIndicator) return swipeIndicator;
+    swipeIndicator = document.createElement('div');
+    swipeIndicator.className = 'swipe-delete-indicator';
+    swipeIndicator.setAttribute('aria-hidden', 'true');
+    swipeIndicator.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+    swipeIndicator.style.display = 'none';
+    document.body.appendChild(swipeIndicator);
+    return swipeIndicator;
+  }
 
   list.addEventListener('touchstart', (event) => {
     const item = event.target.closest('.track');
     if (!item) return;
     swipeTrackItem = item;
     touchStartX = event.changedTouches[0].screenX;
+    swipeMaxDelta = 0;
     swipeTrackItem.style.transition = 'none';
     swipeTrackItem.style.transform = 'translateX(0)';
+    swipeTrackItem.style.willChange = 'transform';
+    ensureSwipeIndicator();
+    swipeIndicator.style.display = 'none';
   }, { passive: true });
 
   list.addEventListener('touchmove', (event) => {
     if (!swipeTrackItem) return;
     touchCurrentX = event.changedTouches[0].screenX;
     const delta = touchCurrentX - touchStartX;
-    if (delta < 0) {
+    if (delta > 0) {
+      swipeMaxDelta = delta;
       swipeTrackItem.style.transform = `translateX(${delta}px)`;
-      swipeTrackItem.style.background = 'rgba(250, 45, 72, 0.08)';
+      // Show indicator aligned to the track
+      const rect = swipeTrackItem.getBoundingClientRect();
+      swipeIndicator.style.display = 'block';
+      swipeIndicator.style.top = `${rect.top}px`;
+      swipeIndicator.style.left = `${rect.right - 56 - delta}px`;
+      swipeIndicator.style.height = `${rect.height}px`;
+      const opacity = Math.min(1, delta / 70);
+      swipeIndicator.style.opacity = String(opacity);
+    } else {
+      swipeIndicator.style.display = 'none';
     }
   }, { passive: true });
 
   list.addEventListener('touchend', () => {
     if (!swipeTrackItem) return;
     const delta = touchCurrentX - touchStartX;
-    swipeTrackItem.style.transition = 'transform 0.2s ease, background 0.2s ease';
+    const shouldDelete = delta > 70;
+
+    swipeTrackItem.style.transition = 'transform 0.2s ease';
     swipeTrackItem.style.transform = 'translateX(0)';
-    swipeTrackItem.style.background = '';
-    if (delta < -70) {
+    swipeTrackItem.style.willChange = '';
+
+    if (swipeIndicator) {
+      swipeIndicator.style.transition = 'opacity 0.15s ease';
+      swipeIndicator.style.opacity = '0';
+      setTimeout(() => {
+        if (swipeIndicator) swipeIndicator.style.display = 'none';
+        swipeIndicator = null;
+      }, 150);
+    }
+
+    if (shouldDelete) {
       const id = swipeTrackItem.dataset.id;
       if (id) removeTrack(id);
     }

@@ -119,7 +119,7 @@
 - [x] T038 [US3] Safe filename in `app.js`: `safeMp3Name`; sanitize `\`, `/`, `:`, `*`, `?`, `"`, `<`, `>`, `|`, control chars, `.mp3`, reserved Windows names, trim, special characters in artist/title; no collision handling required; no `Artist - Title.mp3` raw unsafe name for `Hitmo`; `downloadName` safe `.mp3`
 - [x] T039 [US3] `saveDownloadedFile` in `app.js` verify no `video/*`, `anchorSaveBlob`, `File`, `navigator.share`, `navigator.canShare`, `renderPendingSave`, `Save file`, `File saved`, `renderPendingSave`; iOS `share sheet` path via existing `saveDownloadedFile`; `saveDownloadedFile(blob, downloadName, 'uni')`; `source='uni'`; no `Content-Length` fake; no conversion; `saveDownloadedFile` not bypassed; `already present` tracks not lose existing records
 - [x] T040 [US3] Atomic insertion in `app.js`: before `db.put`, remember prior `state.tracks`, `state.queue`, `existingTrack`, `existingBlob` as needed; if `db.put(STORE_TRACKS...)`, `db.put(STORE_BLOBS...)`, render insertion, or `saveDownloadedFile` validation throws, `db.delete(STORE_TRACKS,id)`, `db.delete(STORE_BLOBS,id)`, restore `state.tracks`, `state.queue`, `renderLibrary`, no broken record; no failed `Blob`, empty `Blob`, `Content-Type=video/*`, malformed MP3, protected, unavailable, restricted, DRM, incomplete, inaccessible, too large, malformed response, non-200, invalid `Content-Length`, changed URL record; `saveDownloadedFile` file share/save not itself remove in-app inserted library if later user cancels `navigator.share` `AbortError` after insertion unless separately scoped
-- [x] T041 [US3] Offline playback in `app.js` `prepareTrack`, `renderPlayer`, `applyArt`, `loadLibrary`, `renderLibrary`, `renderTrackItem`, `state.tracks`, `STORE_TRACKS`, `STORE_BLOBS`, `sourceUrl`, `image`, `size`, `duration`, `type`, `title`, `artist`, `name`, `uniSource`, `uniSourceId`, `source`, `sourceName`, `addedAt`, `qualityKbps`, `hitmoTrackId`, `version`; `prepareTrack(id)` checks `STORE_BLOBS` first; local audio plays after reload / offline; saved `Hitmo` track plays without internet; no network required after download; `CACHE` bump not strictly needed for IndexedDB but `sw.js` `music-player-v33`; existing library records not accidentally deleted; existing `removeTrack`, `clearLibrary` can remove `Hitmo`
+- [x] T041 [US3] Offline playback in `app.js` `prepareTrack`, `renderPlayer`, `applyArt`, `loadLibrary`, `renderLibrary`, `renderTrackItem`, `state.tracks`, `STORE_TRACKS`, `STORE_BLOBS`, `sourceUrl`, `image`, `size`, `duration`, `type`, `title`, `artist`, `name`, `uniSource`, `uniSourceId`, `source`, `sourceName`, `addedAt`, `qualityKbps`, `hitmoTrackId`, `version`; `prepareTrack(id)` checks `STORE_BLOBS` first; local audio plays after reload / offline; saved `Hitmo` track plays without internet; no network required after download; `CACHE` bump not strictly needed for IndexedDB but `sw.js` `music-player-v34`; existing library records not accidentally deleted; existing `removeTrack`, `clearLibrary` can remove `Hitmo`
 - [x] T042 [US3] Preserve `saveConvertedAudioRecord`, `renderPendingSave`, `saveDownloadedFile`, `fetchZaycevDownloadUrl`, `downloadZaycevTrack`, `downloadUniTrack`, `fetchUniAudioUrl`, `UNI_STATE.activeDownloads`, `UNI_STATE.abortControllers`, `cancelUniDownloads`, `hasMp3BlobSignature`, `safeMp3Name`, `formatSize`, `renderLibrary`, `renderTrackItem`, `renderPlayer`, `prepareTrack`, `save`, `load`, `idb`, `db`; no renames breaking callers; `cancelUniDownloads` clears `activeDownloads`, `abortControllers`, aborts all, renders `Cancelled by user`, no `.set` regression
 - [x] T043 [US3] Verify `size`, `type`, `name`, `title`, `artist`, `source`, `sourceName`, `uniSource`, `uniSourceId`, `sourceUrl`, `image`, `duration`, `addedAt`, `id`, `uni`, `qualityKbps`, `bitrate`, `version`, `hitmoTrackId`, `state.queue`, `renderLibrary`, `renderTrackItem`, `renderPlayer`, `applyArt`, `formatSize`, `formatTime`, `safeMp3Name`, `saveDownloadedFile`, `renderPendingSave`, `anchorSaveBlob`, `canShareFile`, `navigator.share`, `navigator.canShare`, `File`, `Blob`, `audio/mpeg`, `.mp3`, `non-empty`, `offline`, `no video`, `no DRM`, `no restricted tracks`, `no broken records`, `no partial insertion`, `no failed download insertion`, `no Content-Length fake`, `no converted audio record removal`
 
@@ -149,7 +149,7 @@
 **Purpose**: Shared cache invalidation, syntax verification, regression checks, scope checks, Spec Kit verification, summary.
 
 - [x] T048 Bump `CACHE` in `CACHE` if it duplicates `music-player-v31`, otherwise preserve only `sw.js` change; verify no `music-player-v31`
-- [x] T049 Change `sw.js` `CACHE` from `music-player-v31` to `music-player-v33`; keep `CORE` unchanged unless a new asset file was added; no new runtime dependency; cache invalidation `CACHE`; `music-player-v33`
+- [x] T049 Change `sw.js` `CACHE` from `music-player-v31` to `music-player-v34`; keep `CORE` unchanged unless a new asset file was added; no new runtime dependency; cache invalidation `CACHE`; `music-player-v34`
 - [x] T050 Add `Hitmo` references to `index.html`, `app.js`, `styles.css`, `sw.js`, `CACHE`, `cloudflare-worker/src/index.js`, `specs/002-hitmo-universal-search/quickstart.md`, `README.md`, `CLAUDE.md`, `mcp-server`, `plugins`, `tools`, `docs` only where needed; no generated docs changes unless required; user-facing labels/accessibility `Hitmo`; no `YouTube` Universal Search listing
 - [x] T051 Run `node --check app.js`; `node --check cloudflare-worker/src/index.js`; `node --check sw.js`; `node --check mcp-server/...` not required unless touched; no `npm test` if no package script; inspect `package.json`
 - [x] T052 Run `git diff --check`; `git diff`; `git status`; `git grep -n searchYouTubeUnified`; `grep -R "searchYouTubeUnified"`; `git grep -n "music-player-v31"`; `git grep -ni "youtube" app.js index.html styles.css cloudflare-worker/src/index.js` classify separate YouTube vs Universal Search; no diff whitespace
@@ -205,7 +205,7 @@
 
 - `app.js` tasks across US1/US2/US3/US4 are intentionally separate by function, but file-level edits must be applied in dependency order to avoid conflicts: `UNI_SOURCES` + `searchHitmo`; `renderUniTracks`; `fetchUniAudioUrl`; `playUniTrack`; `downloadUniTrack`; `searchYouTubeUnified` removal.
 - `cloudflare-worker/src/index.js` tasks are intentionally separate by helper/route; preserve existing `jsonResponse`, `handleProxyAudio`, `handleSearch`, `handleStreamMetadata`, `rewriteStreamUrls`, `fetchWithFallback`, `fetchJsonWithFallback`, `invidiousToPipedFormat`, `PIPED_MIRRORS`, `INVIDIOUS_INSTANCES`, `API_TIMEOUT_MS`, `CORS`; add `Hitmo` without renaming existing.
-- `index.html`, `styles.css`, `sw.js`, `CACHE` changes are independent after T003, but `sw.js` `music-player-v33` and `CACHE` verification happen in Polish.
+- `index.html`, `styles.css`, `sw.js`, `CACHE` changes are independent after T003, but `sw.js` `music-player-v34` and `CACHE` verification happen in Polish.
 - No `package.json` change; no new `node_modules`; no new test files unless separately requested.
 
 ---
@@ -273,14 +273,29 @@ Task: "MP3 signature + non-empty `Blob`."
 - No new cloud sync, credentials, bulk scraping, conversion, native app, big rewrite, shared `YouTube` changes.
 - `Content-Length`, `Content-Disposition`, `Content-Type`, `Content-Range`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control`, `Range`, `CORS`, `OPTIONS`, `HEAD`, `GET`, `416`, `206`, `200`, `4xx`, `502`, no `Content-Length` hardcode.
 - Source labels `Hitmo`; no `YouTube` Universal Search; `searchYouTubeUnified` gone; existing YouTube library records not deleted; separate `Video→MP3`, `downloadYoutubeTrack`, `playYoutubeTrack`, legacy YouTube conversion/library, `fetchYoutubeJson`, `YOUTUBE_API_BASES`, `/proxy-audio`, `/stream`, `/search`, `handleProxyAudio` unaffected.
-- `safeMp3Name`, `hasMp3BlobSignature`, `hasMp3Signature`, `saveDownloadedFile`, `renderPendingSave`, `anchorSaveBlob`, `renderLibrary`, `renderTrackItem`, `renderPlayer`, `applyArt`, `prepareTrack`, `formatSize`, `formatTime`, `safe`, `load`, `save`, `db`, `STORE_TRACKS`, `STORE_BLOBS`, `UNI_STATE`, `UNI_SOURCES`, `unifiedSearch`, `renderUniTracks`, `playUniTrack`, `downloadUniTrack`, `fetchUniAudioUrl`, `fetchWithTimeout`, `setUniState`, `openUni`, `closeUni`, `cancelUniDownloads`, `render`, `cache`, `CACHE`, `music-player-v33`.
+- `safeMp3Name`, `hasMp3BlobSignature`, `hasMp3Signature`, `saveDownloadedFile`, `renderPendingSave`, `anchorSaveBlob`, `renderLibrary`, `renderTrackItem`, `renderPlayer`, `applyArt`, `prepareTrack`, `formatSize`, `formatTime`, `safe`, `load`, `save`, `db`, `STORE_TRACKS`, `STORE_BLOBS`, `UNI_STATE`, `UNI_SOURCES`, `unifiedSearch`, `renderUniTracks`, `playUniTrack`, `downloadUniTrack`, `fetchUniAudioUrl`, `fetchWithTimeout`, `setUniState`, `openUni`, `closeUni`, `cancelUniDownloads`, `render`, `cache`, `CACHE`, `music-player-v34`.
 
 ---
+
+## Phase 8: Result Volume and Hitmo Priority Addendum
+
+**Goal:** Remove the Universal Search global 30-track cap and make `Hitmo` results first / preferred.
+
+**Independent Test:** With `Hitmo` and other-source results, run `test` / `Test One`; all unique results remain, every returned `Hitmo` row precedes non-Hitmo rows, `Hitmo` results sort first within the Hitmo group, duplicate artist/title keys prefer `Hitmo`, and otherwise quality ordering is preserved.
+
+- [X] T058 [US1] Remove `.slice(0, 30)` global truncation in `app.js` `unifiedSearch`; keep existing per-source caps.
+- [X] T059 [US1] Add `isHitmoTrack(track)` in `app.js`, checking `source === 'Hitmo'`, `sourceName === 'Hitmo'`, or `hitmoTrackId`.
+- [X] T060 [US1] Update `app.js` duplicate handling in `unifiedSearch`: `Hitmo` replaces non-Hitmo; non-Hitmo cannot replace `Hitmo`; otherwise higher `qualityKbps` wins; preserve `Zaycev` equal-quality tie rule for non-Hitmo.
+- [X] T061 [US1] Update `app.js` output sorting in `unifiedSearch`: `Hitmo` results first, `qualityKbps` descending inside `Hitmo` and remaining groups, stable tie order; no truncation.
+- [X] T062 Bump `sw.js` `CACHE` `music-player-v33` → `music-player-v34`; update docs references because `app.js` changed.
+- [X] T063 Browser test `http://localhost:8080/` query `test`, `Test One`, and a query with >30 unique results; verify all unique results, `Hitmo` first, `Hitmo` duplicate preference, hard reload cache `music-player-v34`, no console `Hitmo` errors.
+- [X] T064 Run `node --check app.js`, `node --check cloudflare-worker/src/index.js`, `node --check sw.js`, `git diff --check`.
+- [ ] T065 Re-run Spec Kit `speckit-analyze`, `speckit-converge`, `speckit-checklist` for FR-013, FR-019, FR-020, SC-009 and existing FR-001–FR-018 / SC-001–SC-008.
 
 ## Format Validation
 
 - [ ] Every task starts with `- [ ]`.
-- [ ] Task IDs are sequential `T001`…`T057`.
+- [ ] Task IDs are sequential `T001`…`T065`.
 - [ ] Only `[P]` tasks are marked parallelizable; `[P]` tasks touch different files or have no dependencies on incomplete tasks.
 - [ ] User-story phase tasks include `[US1]`, `[US2]`, `[US3]`, or `[US4]`; Setup, Foundational, Polish omit story labels.
 - [ ] Every task has a clear action and exact file path.

@@ -28,7 +28,7 @@ cd /Users/darinka/noipa-music-main
 python3 -m http.server 8080
 ```
 
-1. Open `http://localhost:8080/`. If Service Worker returns stale assets, hard refresh or unregister; cache bumped `music-player-v31` → `music-player-v33`. 
+1. Open `http://localhost:8080/`. If Service Worker returns stale assets, hard refresh or unregister; cache bumped `music-player-v31` → `music-player-v34`. 
 2. Open Universal Search `uniBtn`. 
 3. Verify visible label / placeholder includes `Hitmo`. 
 4. Verify source list includes `Internet Archive`, `Zaycev`, `SoundCloud`, `Bandcamp`, `Openverse`, `Hitmo`. 
@@ -89,7 +89,8 @@ cd /Users/darinka/noipa-music-main
 grep -n "searchYouTubeUnified" app.js cloudflare-worker/src/index.js || true
 grep -n "name: 'Hitmo'\|source: 'Hitmo'\|/hitmo-search\|/hitmo-download" app.js cloudflare-worker/src/index.js index.html
 grep -n "music-player-v31" sw.js || true
-grep -n "music-player-v33" sw.js
+grep -n "music-player-v34" sw.js
+grep -n "slice(0, 30)" app.js || true
 ```
 
 - `searchYouTubeUnified` no output. 
@@ -101,6 +102,7 @@ grep -n "music-player-v33" sw.js
 Run existing smoke checks from project conventions. At minimum re-test:
 
 - Universal Search `test`. 
+- Universal Search `test` / `Test One`: no global 30-track truncation; if `Hitmo` results exist, all returned `Hitmo` rows precede non-Hitmo rows; duplicates prefer `Hitmo`; no otherwise matching `Hitmo` result is removed by non-Hitmo quality. 
 - Existing `Internet Archive`. 
 - `Zaycev`. 
 - `SoundCloud`. 
@@ -125,7 +127,7 @@ Run existing smoke checks from project conventions. At minimum re-test:
 ## Deploy note
 
 1. Deploy `cloudflare-worker/src/index.js`. 
-2. Push static app; SW cache bump `music-player-v33`. 
+2. Push static app; SW cache bump `music-player-v34`. 
 3. Re-run `/hitmo-search?q=test`, `/hitmo-download`, `Range`, offline. 
 4. Confirm no credentials in git diff; `git status --short`. 
 5. Commit only after verification. **Do not push to remote without explicit user request.** 

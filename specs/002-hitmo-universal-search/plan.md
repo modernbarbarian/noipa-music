@@ -8,7 +8,7 @@
 
 ## Summary
 
-Add `Hitmo` to Universal Search. A Cloudflare Worker exposes a narrowly scoped `/hitmo-search` endpoint for Hitmo's search HTML (direct, Yandex Turbo and Google Translate fallbacks) and `/hitmo-download` for allowlisted Hitmo MP3 streams. Universal Search renders Hitmo tracks with title, artist, source, duration, quality, size, version, and artwork when available. `Слушать` plays a proxied Hitmo audio URL. `Скачать` downloads non-empty MP3 audio, validates it, saves it through `saveDownloadedFile`, stores the audio blob and local library record in IndexedDB, and renders the library. Existing sources remain. `searchYouTubeUnified` is removed; separate YouTube features are untouched. Universal Search contains no `YouTube` source. Bump Service Worker cache from `music-player-v31` to `music-player-v33`. Update visible source labels to include `Hitmo`. No new dependency.
+Add `Hitmo` to Universal Search. A Cloudflare Worker exposes a narrowly scoped `/hitmo-search` endpoint for Hitmo's search HTML (direct, Yandex Turbo and Google Translate fallbacks) and `/hitmo-download` for allowlisted Hitmo MP3 streams. Universal Search renders Hitmo tracks with title, artist, source, duration, quality, size, version, and artwork when available. `Слушать` plays a proxied Hitmo audio URL. `Скачать` downloads non-empty MP3 audio, validates it, saves it through `saveDownloadedFile`, stores the audio blob and local library record in IndexedDB, and renders the library. Existing sources remain. `searchYouTubeUnified` is removed; separate YouTube features are untouched. Universal Search contains no `YouTube` source. Bump Service Worker cache to `music-player-v34`. Update visible source labels to include `Hitmo`. Universal Search applies no global 30-track truncation; `Hitmo` results are sorted first, `Hitmo` wins duplicate artist/title keys, and remaining results are sorted by best `qualityKbps`. No new dependency.
 
 ## Technical Context
 
@@ -28,7 +28,7 @@ Add `Hitmo` to Universal Search. A Cloudflare Worker exposes a narrowly scoped `
 
 **Constraints**: No DRM, no restricted-content bypass, no secrets, no open proxy, no arbitrary upstream hosts, HTTPS only, no query logs, `Content-Type`, `Content-Disposition`, `Content-Length`, `Content-Range`, `Accept-Ranges`, `ETag`, `Last-Modified` preserved where possible; `CORS`, `OPTIONS`, `Range`; `Content-Type` audio only; non-empty MP3 signature check; `Content-Length` not hardcoded; user-owned local library remains offline; service worker invalidation.
 
-**Scale/Scope**: Single `Hitmo` source among currently enabled Universal Search sources; one query at a time; 10-20 results; no bulk scraping; no cloud sync; no credentials; no conversion; no protected/unavailable tracks.
+**Scale/Scope**: Single `Hitmo` source among currently enabled Universal Search sources; one query at a time; no global result truncation; existing per-source result caps remain; no bulk scraping; no cloud sync; no credentials; no conversion; no protected/unavailable tracks.
 
 ## Constitution Check
 
@@ -66,7 +66,7 @@ app.js                         # Universal Search source registration, Hitmo ada
                                # listen/download/library wiring, source labels, cache consumer
 index.html                     # Universal Search labels + source list (Hitmo added; no YouTube listing)
 styles.css                     # optional Hitmo artwork/metadata styling if needed
-sw.js                          # music-player-v31 → music-player-v33
+sw.js                          # music-player-v31 → music-player-v34
 cloudflare-worker/src/index.js # `/hitmo-search`, `/hitmo-download`, Hitmo Flight parser,
                                # result normalization, URL validation, streaming, CORS
 CACHE                          # inspect cache name

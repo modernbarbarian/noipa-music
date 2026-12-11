@@ -124,7 +124,13 @@
 
 * { box-sizing: border-box; }
 
-html, body { margin: 0; padding: 0; }
+html, body {
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
 
 body {
   min-height: 100dvh;
@@ -392,21 +398,6 @@ body.has-player .content {
   color: var(--muted);
 }
 
-.track-del {
-  flex: none;
-  width: 40px;
-  height: 44px;
-  margin-right: 6px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.track-del:active { color: var(--accent); }
-
 .no-results {
   margin: 48px 0;
   text-align: center;
@@ -414,18 +405,31 @@ body.has-player .content {
   font-size: 15px;
 }
 
-.clear-wrap {
-  padding: 26px 0 10px;
-  text-align: center;
-}
-
 .link-btn {
-  padding: 10px 16px;
+  padding: 6px 12px;
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
+}
+
+.link-btn:active { transform: scale(0.95); transition: transform 0.1s ease; }
+
+/* ---------- Swipe delete indicator ---------- */
+
+.swipe-delete-indicator {
+  position: fixed;
+  width: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 12px;
+  z-index: 100;
+  pointer-events: none;
 }
 
 /* ---------- Мини-плеер ---------- */
@@ -1102,10 +1106,8 @@ button:active,
 .mini-btn:active,
 .np-ctrl:active,
 .np-close:active,
-.track-del:active,
 .add-btn:active,
-.primary-btn:active,
-.link-btn:active {
+.primary-btn:active {
   transform: scale(0.95);
   transition: transform 0.1s ease;
 }

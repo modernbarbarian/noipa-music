@@ -83,7 +83,7 @@
 
 ## Decision: Service Worker cache invalidation
 
-- **Decision:** `CACHE = 'music-player-v31'` in `sw.js` → `'music-player-v33'`. Inspect `CACHE`; `app.js`,`index.html`,`styles.css` are cached. Bump only cache name; no change `CORE`. No `Cache-Control` requirement for Hitmo downloads.
+- **Decision:** `CACHE = 'music-player-v31'` in `sw.js` → `'music-player-v34'`. Inspect `CACHE`; `app.js`,`index.html`,`styles.css` are cached. Bump only cache name; no change `CORE`. No `Cache-Control` requirement for Hitmo downloads.
 - **Rationale:** `sw.js` cache-first assets; returning users need `app.js`,`index.html`,`styles.css`,`sw.js` updates. 
 - **Alternatives considered:** Reload only; version query; disable SW. Rejected.
 
@@ -92,6 +92,12 @@
 - **Decision:** `searchHitmo` returns `[]` on query `<1`, `fetchWithTimeout`, `!response.ok`, invalid Flight, `items=[]`, mapping errors; console.warn `'Hitmo search failed:'`. `downloadUniTrack` uses existing per-download `try/catch`, `AbortError` silently returns, other errors `setUniState('Не удалось скачать трек','error')`, no `alert`. `playUniTrack` uses existing `'Не удалось загрузить трек'`. Worker returns JSON `{error}` with CORS and appropriate `400`,`404`,`405`,`502`. Never hang. 
 - **Rationale:** Constitution `Progressive增强` / fault tolerance; existing Uni per-source `[]`. 
 - **Alternatives considered:** Throw source errors upward; show raw Hitmo errors; retry indefinitely. Rejected.
+
+## Decision: Result volume and source priority
+
+- **Decision:** Remove `unifiedSearch(...).slice(0, 30)`. Keep existing per-source caps. Sort `Hitmo` results before non-Hitmo results; order `Hitmo` by `qualityKbps`; order remaining results by `qualityKbps`. Preserve insertion order for equal keys. In duplicate artist/title keys, `Hitmo` replaces non-Hitmo; otherwise higher `qualityKbps` replaces existing; preserve existing `Zaycev` equal-quality tie rule for non-Hitmo. `Hitmo` is detected by `source === 'Hitmo'`, `sourceName === 'Hitmo'`, or `hitmoTrackId`.
+- **Rationale:** User requires no global 30-track truncation and `Hitmo` results first / priority. Hitmo-preferred duplicate resolution prevents Hitmo from being absent when another source shares the same normalized key. Existing `Promise.all` insertion order provides deterministic stability in JS.
+- **Alternatives considered:** Keep `.slice(0,30)`; only re-sort top 30; keep best-quality-only duplicates; show duplicate Hitmo + other-source rows. Rejected because they fail FR-019 / FR-020 or FR-013.
 
 ## Open questions
 

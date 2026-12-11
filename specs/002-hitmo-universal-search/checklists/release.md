@@ -25,7 +25,7 @@
 - [ ] CHK007 Is "best quality" defined measurably enough for duplicate resolution between Hitmo bitrate and other sources? [Measurability, Spec §FR-013]
 - [ ] CHK008 Are iOS share-sheet and desktop download behaviors distinguished, including what happens when the user cancels the share sheet? [Completeness, Spec §FR-010; Tasks §T040]
 - [ ] CHK009 Is the external-proxy dependency (Yandex Turbo / Google Translate) documented as an assumption with a maintenance owner? [Assumption, Research §Decision]
-- [ ] CHK010 Is cache invalidation (`music-player-v33`) traceable to the feature's changed assets? [Traceability, Spec §FR-017; Tasks §T041]
+- [ ] CHK010 Is cache invalidation (`music-player-v34`) traceable to the feature's changed assets? [Traceability, Spec §FR-017; Tasks §T041]
 
 ## Notes
 

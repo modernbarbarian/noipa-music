@@ -63,7 +63,7 @@ Validation:
 - `duration` seconds, not milliseconds.
 - `size` bytes, not string human-readable.
 - `image` / `thumbnail` null → `''`.
-- Duplicate key `normalizeUniKey(artist,title)`; best `qualityKbps`; equal quality keeps first except existing `Zaycev` tie rule.
+- Duplicate key `normalizeUniKey(artist,title)`; `Hitmo` results have priority and replace non-Hitmo duplicates; among remaining results best `qualityKbps`; equal quality keeps first except existing `Zaycev` tie rule. Output has no global 30-track truncation. `Hitmo` results sort first, then remaining results; ordering inside groups uses `qualityKbps`, with stable insertion order for ties.
 - `sourceName='Hitmo'` set by Universal Search; `uniSource='Hitmo'` on persisted tracks.
 
 ## LocalTrack (IndexedDB `STORE_TRACKS`) added by `Скачать`
@@ -120,4 +120,4 @@ State transitions:
 - No `YouTube` in `UNI_SOURCES`. `searchYouTubeUnified` removed. `YouTube` library records not migrated/deleted. 
 - `Fetch` timeouts: `fetchWithTimeout` app; Worker `AbortController`; `abortControllers` per track `key=track.id`. `UNI_STATE.activeDownloads` key `track.id`, set before async, delete in `finally`.
 - Per-source `UNI_SOURCES` `Hitmo` `qualityKbps` default perhaps `128`; actual `qualityKbps` overrides.
-- `Cache` `music-player-v31` → `music-player-v33`; assets `/`, `index.html`, `app.js`, `styles.css`, `sw.js` etc cache invalidation.
+- `Cache` `music-player-v31` → `music-player-v34`; assets `/`, `index.html`, `app.js`, `styles.css`, `sw.js` etc cache invalidation.

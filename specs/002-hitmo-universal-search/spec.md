@@ -81,7 +81,7 @@ Universal Search does not return `YouTube` results. The unused `searchYouTubeUni
 - Hitmo returns no `items`, missing `download`, missing `play`, missing `image`, missing `version`, missing `artist`, missing `title`, missing `duration`, or `imageInfo.imageUrl = null`.
 - Hitmo request times out, returns non-200, returns invalid data, returns malformed audio, returns empty audio, or returns `Content-Type` other than audio.
 - Track is DRM-protected, unavailable, restricted, incomplete, already present, or lower/higher quality than a duplicate from another source.
-- Same artist/title appears on Hitmo and another source; best available quality is chosen using existing rules.
+- Same artist/title appears on Hitmo and another source; `Hitmo` wins; otherwise best available quality is chosen using existing rules.
 - Audio URL is inaccessible, redirects, has incorrect range support, is too large, or changes between search and download.
 - Saved track has special characters in artist/title; downloaded filename is safe.
 - Service Worker returns stale app assets; cache version is bumped.
@@ -103,12 +103,14 @@ Universal Search does not return `YouTube` results. The unused `searchYouTubeUni
 - **FR-010**: `Скачать` MUST also preserve the existing behavior of saving/downloading the audio file, including platform-appropriate share sheet behavior.
 - **FR-011**: Failed downloads MUST NOT create broken or empty library records.
 - **FR-012**: Audio MUST NOT include video; protected, unavailable, or legally restricted tracks MUST NOT be downloaded; the app MUST NOT bypass DRM or other technical restrictions.
-- **FR-013**: Duplicate tracks MUST use existing artist/title normalization and best-quality selection; `Hitmo` `bitrate`/quality MUST be considered.
+- **FR-013**: Duplicate tracks MUST use existing artist/title normalization. `Hitmo` results MUST take priority; duplicates that remain MUST use best-quality selection; `Hitmo` `bitrate`/quality MUST be considered.
 - **FR-014**: Universal Search MUST NOT register or return `YouTube` results.
 - **FR-015**: `searchYouTubeUnified` MUST be removed if it has no callers; separate `Video→MP3`, `downloadYoutubeTrack`, `playYoutubeTrack`, legacy YouTube conversion/library, and other `YouTube` code outside Universal Search MUST NOT be removed without separate request.
 - **FR-016**: Currently enabled sources `Internet Archive`, `Zaycev`, `SoundCloud`, `Bandcamp`, `Openverse`, and `Hitmo` MUST remain independently fault-tolerant.
 - **FR-017**: Application assets changed by this feature MUST invalidate stale cached versions, for example by bumping the Service Worker cache version.
 - **FR-018**: User-facing labels and accessibility text MUST mention `Hitmo`; `YouTube` MUST NOT be listed as a Universal Search source.
+- **FR-019**: Universal Search MUST NOT truncate results to a 30-track global limit; every unique result returned by enabled sources MUST remain available.
+- **FR-020**: `Hitmo` results MUST be sorted first in Universal Search. Results within the `Hitmo` group and within the remaining results MUST retain deterministic ordering; `Hitmo` results MUST NOT be hidden by other sources.
 
 ### Key Entities
 
@@ -128,6 +130,7 @@ Universal Search does not return `YouTube` results. The unused `searchYouTubeUni
 - **SC-006**: No `YouTube` source appears in Universal Search; `searchYouTubeUnified` has no remaining call site if removed.
 - **SC-007**: Existing `Internet Archive`, `Zaycev`, `SoundCloud`, `Bandcamp`, `Openverse`, `Video→MP3`, library, and playback checks still pass.
 - **SC-008**: Syntax checks `node --check app.js`, `node --check cloudflare-worker/src/index.js`, and `git diff --check` pass.
+- **SC-009**: Universal Search returns all unique results (no global 30-track truncation); when both Hitmo and other-source results exist, every returned `Hitmo` result appears before every non-Hitmo result, with `Hitmo` results not removed by a global result-count limit or non-Hitmo quality.
 
 ## Assumptions
 

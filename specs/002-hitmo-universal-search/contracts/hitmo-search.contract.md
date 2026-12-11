@@ -129,7 +129,7 @@ async function searchHitmo(query) {
 }
 ```
 
-`fetchUniAudioUrl` maps Hitmo `playUrl/downloadUrl` to `/hitmo-download`, not to raw Hitmo CDN. `unifiedSearch` deduplicates; `renderUniTracks` labels `Hitmo`. 
+`fetchUniAudioUrl` maps Hitmo `playUrl/downloadUrl` to `/hitmo-download`, not to raw Hitmo CDN. `unifiedSearch` deduplicates with `Hitmo` priority, applies no global 30-track truncation, and returns `Hitmo` results first; `renderUniTracks` labels `Hitmo`. 
 
 ## Requirement traceability
 
@@ -137,6 +137,8 @@ async function searchHitmo(query) {
 - FR-002 fields. 
 - FR-003 no invented results. 
 - FR-004 per-source failures. 
-- FR-013 `qualityKbps`, dedup. 
+- FR-013 `qualityKbps`, dedup, `Hitmo` preference. 
+- FR-019 no global result truncation. 
+- FR-020 `Hitmo` results first. 
 - FR-014 no `YouTube`. 
 - SC-001 known query `test`, `fileId=6188179`. 
