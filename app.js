@@ -125,6 +125,21 @@ const T = {
     adding: 'Добавляем {i} из {n}',
     ariaPlayTrack: 'Играть: {t}',
     ariaRemoveTrack: 'Удалить: {t}',
+    uniSearching: 'Ищем по всем источникам…',
+    uniLoading: 'Загружаем ещё…',
+    uniFound: 'Найдено: {n}',
+    uniUnavailable: 'не ответили: {n}',
+    uniNoExact: 'Точных совпадений нет',
+    uniNothing: 'Ничего не найдено',
+    uniError: 'Не удалось загрузить результаты',
+    uniRetry: 'Повторить',
+    uniEnd: 'Больше результатов нет',
+    uniExact: 'Точные совпадения',
+    uniRelated: 'По теме',
+    uniSimilar: 'Похожие',
+    uniArtists: 'Исполнители',
+    uniArtistTracks: 'Треков: {n}',
+    uniFilterArtist: 'Показать треки',
   },
   en: {
     emptyTitle: 'Add music',
@@ -183,6 +198,21 @@ const T = {
     adding: 'Adding {i} of {n}',
     ariaPlayTrack: 'Play: {t}',
     ariaRemoveTrack: 'Delete: {t}',
+    uniSearching: 'Searching all sources…',
+    uniLoading: 'Loading more…',
+    uniFound: 'Found: {n}',
+    uniUnavailable: 'unavailable: {n}',
+    uniNoExact: 'No exact matches',
+    uniNothing: 'Nothing found',
+    uniError: 'Could not load results',
+    uniRetry: 'Retry',
+    uniEnd: 'No more results',
+    uniExact: 'Exact matches',
+    uniRelated: 'Related',
+    uniSimilar: 'Similar',
+    uniArtists: 'Artists',
+    uniArtistTracks: 'Tracks: {n}',
+    uniFilterArtist: 'Show tracks',
   }
 };
 
@@ -265,6 +295,10 @@ const uniInput = document.getElementById('uniInput');
 const uniGo = document.getElementById('uniGo');
 const uniState = document.getElementById('uniState');
 const uniList = document.getElementById('uniList');
+const uniSentinel = document.getElementById('uniSentinel');
+const uniLoader = document.getElementById('uniLoader');
+const uniEnd = document.getElementById('uniEnd');
+const uniRetry = document.getElementById('uniRetry');
 
 
 /* ================= Утилиты ================= */
@@ -1364,7 +1398,7 @@ async function youtubeSearch() {
     setYoutubeState(IS_RU ? 'Введите название песни или исполнителя' : 'Enter a song title or artist', 'error');
     return;
   }
-  await unifiedSearch(query);
+  await startUniSearch(query);
 }
 
 async function ensureYoutubeRecord(row) {
@@ -1729,7 +1763,7 @@ async function zaycevSearch() {
     setZaycevState('Введите название песни или исполнителя', 'error');
     return;
   }
-  await unifiedSearch(query);
+  await startUniSearch(query);
 }
 
 async function fetchZaycevStreamUrl(trackId) {
@@ -1947,12 +1981,12 @@ const UNI_STATE = {
 const UNI_WORKER_BASE = String(YOUTUBE_API_BASES[0] || '').replace(/\/+$/, '');
 
 const UNI_SOURCES = [
-  { name: 'Internet Archive', search: searchInternetArchive, qualityKbps: 192 },
-  { name: 'Zaycev', search: searchZaycevUnified, qualityKbps: 320 },
-  { name: 'SoundCloud', search: searchSoundCloud, qualityKbps: 128 },
-  { name: 'Bandcamp', search: searchBandcamp, qualityKbps: 128 },
-  { name: 'Openverse', search: searchOpenverse, qualityKbps: 128 },
-  { name: 'Hitmo', search: searchHitmo, qualityKbps: 128 },
+  { name: 'Internet Archive', fetchPage: searchInternetArchive, qualityKbps: 192 },
+  { name: 'Zaycev', fetchPage: searchZaycevUnified, qualityKbps: 320 },
+  { name: 'SoundCloud', fetchPage: searchSoundCloud, qualityKbps: 128 },
+  { name: 'Bandcamp', fetchPage: searchBandcamp, qualityKbps: 128 },
+  { name: 'Openverse', fetchPage: searchOpenverse, qualityKbps: 128 },
+  { name: 'Hitmo', fetchPage: searchHitmo, qualityKbps: 128 },
 ];
 
 function setUniState(message, kind = 'loading') {
@@ -1964,61 +1998,75 @@ function setUniState(message, kind = 'loading') {
 
 function openUni() {
   if (!uniSheet) return;
+  if (UNI_SESSION) UNI_SESSION.controller.abort();
+  UNI_SESSION = null;
   uniSheet.hidden = false;
   document.body.classList.add('zaycev-open');
   uniInput.focus();
   uniList.innerHTML = '';
+  uniList.classList.remove('uni-filtered');
+  uniList.removeAttribute('data-artist-filter');
+  if (uniSentinel) uniSentinel.hidden = true;
+  if (uniLoader) uniLoader.hidden = true;
+  if (uniRetry) uniRetry.hidden = true;
+  if (uniEnd) uniEnd.hidden = true;
   setUniState('');
 }
 
 function closeUni() {
   if (!uniSheet) return;
+  if (UNI_SESSION) UNI_SESSION.controller.abort();
+  UNI_SESSION = null;
+  if (uniObserver) {
+    uniObserver.disconnect();
+    uniObserver = null;
+  }
   uniSheet.hidden = true;
   document.body.classList.remove('zaycev-open');
 }
 
 function normalizeUniKey(artist, title) {
+  const ranking = globalThis.NoipaSearchRanking;
+  if (ranking) return ranking.uniKey(artist, title);
+  // Резервный путь, если search-ranking.js ещё не загрузился.
   const s = (a) => String(a || '')
     .toLowerCase()
     .replace(/ё/g, 'е')
-    .replace(/[^\w\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const a = s(artist);
-  const t = s(title)
-    .replace(/\b(feat|ft|featuring|remix|official|audio|video|lyric|hd|hq|full|album|version|edit|radio|single)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return `${a}:::${t}`;
+  return `${s(artist)}:::${s(title)}`;
 }
 
 async function fetchWithTimeout(url, opts = {}, ms = 15000) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ms);
-  const signal = opts.signal || controller.signal;
-  if (opts.signal) {
-    const onAbort = () => controller.abort();
-    signal.addEventListener('abort', onAbort, { once: true });
+  const external = opts.signal || null;
+  const onAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const res = await fetch(url, { ...opts, signal, credentials: 'omit' });
-    clearTimeout(timeout);
-    return res;
+    return await fetch(url, { ...opts, signal: controller.signal, credentials: 'omit' });
   } finally {
     clearTimeout(timeout);
+    if (external) external.removeEventListener('abort', onAbort);
   }
 }
 
 /* ---------- Internet Archive ---------- */
 
-async function searchInternetArchive(query) {
-  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}&fl[]=identifier,title,creator,date&rows=20&output=json`;
+async function searchInternetArchive(query, page = 1, signal = null) {
+  const rows = 30;
+  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}&fl[]=identifier,title,creator,date&rows=${rows}&page=${page}&output=json`;
   try {
-    const res = await fetchWithTimeout(url, {}, 15000);
-    if (!res.ok) return [];
+    const res = await fetchWithTimeout(url, { signal }, 15000);
+    if (!res.ok) return { items: [], hasMore: false };
     const data = await res.json();
     const docs = data.response?.docs || [];
-    return docs.map((doc) => ({
+    const numFound = Number(data.response?.numFound) || 0;
+    const items = docs.map((doc) => ({
       id: `ia-${doc.identifier}`,
       source: 'Internet Archive',
       sourceId: doc.identifier,
@@ -2029,19 +2077,22 @@ async function searchInternetArchive(query) {
       downloadUrl: `https://archive.org/download/${doc.identifier}/${doc.identifier}_v2.mp3`,
       thumbnail: '',
     }));
+    const hasMore = docs.length >= rows && (!numFound || page * rows < numFound);
+    return { items, hasMore };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('Internet Archive search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
 /* ---------- Zaycev (unified wrapper) ---------- */
 
-async function searchZaycevUnified(query) {
+async function searchZaycevUnified(query, page = 1, signal = null) {
   try {
-    const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=1&limit=20`;
-    const response = await fetch(searchUrl, { credentials: 'omit' });
-    if (!response.ok) return [];
+    const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=${page}&limit=30`;
+    const response = await fetchWithTimeout(searchUrl, { signal }, 15000);
+    if (!response.ok) return { items: [], hasMore: false };
     const data = await response.json();
     const trackIds = data.trackIds || [];
     const tracksInfo = data.tracksInfo || {};
@@ -2063,21 +2114,23 @@ async function searchZaycevUnified(query) {
         zaycevTrackId: String(trackId),
       });
     }
-    return rows;
+    return { items: rows, hasMore: trackIds.length >= 30 };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('Zaycev unified search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
 /* ---------- SoundCloud (public page, best effort) ---------- */
 
-async function searchSoundCloud(query) {
+async function searchSoundCloud(query, page = 1, signal = null) {
+  if (page > 1) return { items: [], hasMore: false };
   try {
     // SoundCloud public search page — scrape embedded JSON
     const url = `https://soundcloud.com/search?q=${encodeURIComponent(query)}`;
-    const res = await fetchWithTimeout(url, {}, 15000);
-    if (!res.ok) return [];
+    const res = await fetchWithTimeout(url, { signal }, 15000);
+    if (!res.ok) return { items: [], hasMore: false };
     const html = await res.text();
     const results = [];
     // Look for track data in the page
@@ -2102,20 +2155,22 @@ async function searchSoundCloud(query) {
       });
       count++;
     }
-    return results;
+    return { items: results, hasMore: false };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('SoundCloud search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
 /* ---------- Bandcamp (public search, best effort) ---------- */
 
-async function searchBandcamp(query) {
+async function searchBandcamp(query, page = 1, signal = null) {
+  if (page > 1) return { items: [], hasMore: false };
   try {
     const url = `https://bandcamp.com/search?q=${encodeURIComponent(query)}&item_type=t`;
-    const res = await fetchWithTimeout(url, {}, 15000);
-    if (!res.ok) return [];
+    const res = await fetchWithTimeout(url, { signal }, 15000);
+    if (!res.ok) return { items: [], hasMore: false };
     const html = await res.text();
     const results = [];
     const itemMatches = html.matchAll(/<div class="result-item[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>.*?<div class="artist">(.*?)<\/div>/gs);
@@ -2138,22 +2193,23 @@ async function searchBandcamp(query) {
       });
       count++;
     }
-    return results;
+    return { items: results, hasMore: false };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('Bandcamp search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
 /* ---------- Openverse (aggregated openly licensed audio, no API key) ---------- */
 
-async function searchOpenverse(query) {
+async function searchOpenverse(query, page = 1, signal = null) {
   try {
-    const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&page_size=10`;
-    const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 15000);
-    if (!res.ok) return [];
+    const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&page=${page}&page_size=30`;
+    const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' }, signal }, 15000);
+    if (!res.ok) return { items: [], hasMore: false };
     const data = await res.json();
-    return (data.results || []).map((track) => ({
+    const items = (data.results || []).map((track) => ({
       id: `ov-${track.id}`,
       source: 'Openverse',
       sourceId: track.id || '',
@@ -2164,28 +2220,31 @@ async function searchOpenverse(query) {
       downloadUrl: track.url || '',
       thumbnail: track.thumbnail || '',
     })).filter((row) => row.title && row.downloadUrl);
+    return { items, hasMore: items.length >= 30 };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('Openverse search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
 /* ---------- Hitmo (proxied search + audio) ---------- */
 
-async function searchHitmo(query) {
+async function searchHitmo(query, page = 1, signal = null) {
+  if (page > 1) return { items: [], hasMore: false };
   const trimmed = String(query || '').trim();
-  if (!trimmed) return [];
+  if (!trimmed) return { items: [], hasMore: false };
 
   try {
     const res = await fetchWithTimeout(
       `${UNI_WORKER_BASE}/hitmo-search?q=${encodeURIComponent(trimmed)}`,
-      { headers: { Accept: 'application/json' }, credentials: 'omit' },
+      { headers: { Accept: 'application/json' }, credentials: 'omit', signal },
       15000,
     );
-    if (!res.ok) return [];
+    if (!res.ok) return { items: [], hasMore: false };
     const data = await res.json();
-    if (!Array.isArray(data.tracks)) return [];
-    return data.tracks
+    if (!Array.isArray(data.tracks)) return { items: [], hasMore: false };
+    const items = data.tracks
       .filter((track) => track && typeof track.title === 'string' && track.title.trim())
       .map((track) => ({
         ...track,
@@ -2197,176 +2256,558 @@ async function searchHitmo(query) {
         duration: Number(track.duration) || 0,
         size: Number(track.size) || 0,
       }));
+    return { items, hasMore: false };
   } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     console.warn('Hitmo search failed:', error);
-    return [];
+    return { items: [], hasMore: false };
   }
 }
 
-/* ---------- Universal search with deduplication ---------- */
+/* ---------- Универсальный поиск: сессия, ранжирование, порции ---------- */
 
-function isHitmoTrack(track) {
-  if (!track) return false;
-  if (track.hitmoTrackId !== undefined && track.hitmoTrackId !== null && String(track.hitmoTrackId).trim() !== '') return true;
-  return ['source', 'sourceName', 'uniSource'].some((key) => String(track[key] || '').replace(/\s+/g, ' ').trim() === 'Hitmo');
+const UNI_BATCH_SIZE = 30;
+const UNI_MAX_ROUNDS = 12;
+
+let UNI_SESSION = null;
+let UNI_GENERATION = 0;
+let uniObserver = null;
+let uniScrollHandler = null;
+
+function uniRanking() {
+  return globalThis.NoipaSearchRanking || null;
 }
 
-async function unifiedSearch(query) {
-  if (!query.trim()) return [];
+function isCurrentUniSession(session) {
+  return Boolean(session) && session === UNI_SESSION && session.generation === UNI_GENERATION;
+}
 
-  setUniState('Ищем по всем источникам…');
+function createUniSession(raw) {
+  const ranking = uniRanking();
+  const query = ranking
+    ? ranking.analyzeQuery(raw)
+    : {
+      raw: String(raw || ''),
+      norm: String(raw || '').trim().toLowerCase(),
+      compact: String(raw || '').trim().toLowerCase().replace(/\s+/g, ''),
+      tokens: [],
+      singleToken: false,
+      intent: 'track',
+    };
+  return {
+    generation: ++UNI_GENERATION,
+    query,
+    controller: new AbortController(),
+    sources: UNI_SOURCES.map((source) => ({
+      name: source.name,
+      fetchPage: source.fetchPage,
+      qualityKbps: source.qualityKbps,
+      page: 1,
+      exhausted: false,
+      failed: false,
+      seenKeys: new Set(),
+      loadedCount: 0,
+    })),
+    pool: [],
+    displayedKeys: new Set(),
+    allItems: [],
+    artistGroups: null,
+    artistCardsRendered: false,
+    loading: false,
+    exhausted: false,
+    error: false,
+    failedSources: 0,
+    emptyBatches: 0,
+    shownCount: 0,
+    rounds: 0,
+    seqCounter: 0,
+    batchSize: UNI_BATCH_SIZE,
+    lastTiers: { exact: 0, related: 0, similar: 0 },
+  };
+}
+
+async function startUniSearch(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return;
+  if (UNI_SESSION) UNI_SESSION.controller.abort();
+
+  const session = createUniSession(text);
+  UNI_SESSION = session;
+
   uniList.innerHTML = '';
+  uniList.classList.remove('uni-filtered');
+  uniList.removeAttribute('data-artist-filter');
+  if (uniRetry) uniRetry.hidden = true;
+  if (uniEnd) uniEnd.hidden = true;
+  if (uniLoader) uniLoader.hidden = true;
+  if (uniSentinel) uniSentinel.hidden = true;
+  setUniState(t('uniSearching'), 'loading');
+  if (uniEnd) uniEnd.textContent = t('uniEnd');
+  if (uniRetry) uniRetry.textContent = t('uniRetry');
+  const loaderLabel = uniLoader ? uniLoader.querySelector('span:not(.spinner)') : null;
+  if (loaderLabel) loaderLabel.textContent = t('uniLoading');
+  if (uniSheet) uniSheet.scrollTop = 0;
 
-  const allResults = [];
-  let failedSources = 0;
-  await Promise.all(UNI_SOURCES.map(async (source) => {
+  setupUniInfiniteScroll();
+  await loadNextUniBatch(session);
+}
+
+async function fetchUniRound(session) {
+  const pending = session.sources.filter((source) => !source.exhausted && !source.failed);
+  if (!pending.length) return 0;
+  const ranking = uniRanking();
+  let added = 0;
+
+  await Promise.all(pending.map(async (source) => {
+    if (!isCurrentUniSession(session)) return;
+    const page = source.page;
     try {
-      const results = await source.search(query);
-      for (const r of results) {
-        r.qualityKbps = r.qualityKbps || source.qualityKbps;
-        r.sourceName = source.name;
-        allResults.push(r);
+      const response = await source.fetchPage(session.query.raw, page, session.controller.signal);
+      if (!isCurrentUniSession(session)) return;
+      const items = Array.isArray(response?.items) ? response.items : [];
+      const fresh = ranking
+        ? ranking.mergePage(items, source.seenKeys)
+        : items.filter((item) => {
+          const key = normalizeUniKey(item.artist, item.title);
+          if (source.seenKeys.has(key)) return false;
+          source.seenKeys.add(key);
+          return true;
+        });
+
+      for (const item of fresh) {
+        item.qualityKbps = item.qualityKbps || source.qualityKbps;
+        item.sourceName = source.name;
+        item.seq = ++session.seqCounter; // стабильный порядок между пачками
+        source.loadedCount += 1;
+        added += 1;
       }
+      session.pool.push(...fresh);
+
+      source.page = page + 1;
+      const hasMore = response?.hasMore === true;
+      if (!hasMore || !items.length || !fresh.length) source.exhausted = true;
+      source.failed = false;
     } catch (error) {
-      failedSources += 1;
-      console.warn(`Source ${source.name} failed:`, error);
+      if (error?.name === 'AbortError' && session.controller.signal.aborted) return;
+      source.failed = true;
+      session.failedSources += 1;
+      console.warn(`Universal source ${source.name} failed:`, error);
     }
   }));
 
-  // Дедупликация: по ключу исполнитель:::название; Hitmo имеет приоритет, остальные — лучшее качество
-  const byKey = new Map();
-  for (const r of allResults) {
-    const key = normalizeUniKey(r.artist, r.title);
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, r);
-    } else {
-      const rHitmo = isHitmoTrack(r);
-      const existingHitmo = isHitmoTrack(existing);
-      const rQuality = Number(r.qualityKbps) || 0;
-      const existingQuality = Number(existing.qualityKbps) || 0;
+  return added;
+}
 
-      if (rHitmo && !existingHitmo) {
-        byKey.set(key, r);
-      } else if (existingHitmo && !rHitmo) {
-        // Keep Hitmo ahead of other sources for the same artist/title.
-      } else if (rQuality > existingQuality) {
-        byKey.set(key, r);
-      } else if (rQuality === existingQuality && !rHitmo && !existingHitmo && r.source === 'Zaycev') {
-        // При равном качестве предпочитаем Zaycev (надёжнее)
-        byKey.set(key, r);
+async function loadNextUniBatch(session) {
+  if (!session || session !== UNI_SESSION || session.loading || session.exhausted) return;
+  if (session.error) {
+    // Повтор после ошибки: даём упавшим источникам второй шанс.
+    session.sources.forEach((source) => { source.failed = false; });
+    session.failedSources = 0;
+    session.rounds = 0;
+    session.emptyBatches = 0;
+  }
+  session.loading = true;
+  session.error = false;
+  session.rounds = 0; // лимит раундов — на одну пачку, а не на весь поиск
+  if (uniRetry) uniRetry.hidden = true;
+  setUniState(t('uniSearching'), 'loading');
+  syncUniLoader(session);
+
+  try {
+    const ranking = uniRanking();
+    if (!ranking) throw new Error('search-ranking.js is not loaded');
+
+    // Добираем источники, пока в пуле не наберётся достаточно кандидатов.
+    while (session.pool.length < session.batchSize && !session.exhausted && session.rounds < UNI_MAX_ROUNDS) {
+      session.rounds += 1;
+      const added = await fetchUniRound(session);
+      if (!isCurrentUniSession(session)) return;
+      // Источники могут кончиться раньше пула: оставшиеся кандидаты ещё покажем.
+      if (!session.sources.some((source) => !source.exhausted)) break;
+      if (!added) break;
+    }
+
+    const ranked = ranking.rankCandidates(session.pool, session.query, {
+      seen: session.displayedKeys,
+      previousArtists: session.artistGroups,
+      maxArtists: 5,
+    });
+    if (!isCurrentUniSession(session)) return;
+
+    session.artistGroups = ranked.artists;
+    session.lastTiers = ranked.tiers;
+
+    const batch = ranked.items.slice(0, session.batchSize);
+    const shownKeys = new Set(batch.map((item) => item.uniKey));
+    for (const item of batch) session.displayedKeys.add(item.uniKey);
+    session.pool = session.pool.filter((item) => {
+      const key = item.uniKey || normalizeUniKey(item.artist, item.title);
+      return !shownKeys.has(key);
+    });
+
+    if (batch.length) {
+      session.emptyBatches = 0;
+      appendUniBatch(session, batch);
+      session.shownCount += batch.length;
+    } else {
+      session.emptyBatches += 1;
+      const fetchable = session.sources.some((source) => !source.exhausted && !source.failed);
+      if (!fetchable) {
+        if (!session.shownCount && session.sources.some((source) => source.failed)) {
+          session.error = true;
+        } else {
+          session.exhausted = true;
+        }
+      } else if (session.emptyBatches >= 3) {
+        session.exhausted = true;
       }
+    }
+
+    if (session.error && !session.shownCount) {
+      setUniState(t('uniError'), 'error');
+    } else {
+      applyUniStatus(session);
+    }
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    if (!isCurrentUniSession(session)) return;
+    console.warn('Universal search batch failed:', error);
+    session.error = true;
+    setUniState(t('uniError'), 'error');
+    if (uniRetry) uniRetry.hidden = false;
+  } finally {
+    if (isCurrentUniSession(session)) {
+      session.loading = false;
+      syncUniLoader(session);
+    }
+  }
+}
+
+function syncUniLoader(session) {
+  const loading = Boolean(session && session.loading);
+  const exhausted = Boolean(session && session.exhausted);
+  const error = Boolean(session && session.error);
+  if (uniLoader) uniLoader.hidden = !loading;
+  if (uniRetry) uniRetry.hidden = !error;
+  if (uniSentinel) {
+    const wasHidden = uniSentinel.hidden;
+    uniSentinel.hidden = loading || exhausted || error;
+    if (uniObserver && wasHidden && !uniSentinel.hidden) {
+      uniObserver.unobserve(uniSentinel);
+      uniObserver.observe(uniSentinel);
+    }
+  }
+  if (uniEnd) uniEnd.hidden = !(exhausted && !error && !loading);
+}
+
+function applyUniStatus(session) {
+  if (!session.shownCount) {
+    setUniState(t('uniNothing'), 'empty');
+    return;
+  }
+  let message = t('uniFound', { n: session.shownCount });
+  const unavailable = session.sources.filter((source) => source.failed).length;
+  if (unavailable) {
+    message += ` · ${t('uniUnavailable', { n: unavailable })}`;
+  }
+  // Совпадение имени исполнителя — тоже точное: карточка уже сообщает о нём.
+  if (session.lastTiers && session.lastTiers.exact === 0
+    && !(session.artistGroups && session.artistGroups.length)) {
+    message = `${t('uniNoExact')} · ${message}`;
+  }
+  setUniState(message, 'success');
+}
+
+function appendUniBatch(session, batch) {
+  if (!uniList) return;
+  const beforeHeight = uniSheet ? uniSheet.scrollHeight : 0;
+  const beforeTop = uniSheet ? uniSheet.scrollTop : 0;
+  const sheetTop = uniSheet ? uniSheet.getBoundingClientRect().top : 0;
+  let insertedAbove = false;
+
+  if (!session.artistCardsRendered) {
+    session.artistCardsRendered = true;
+    if (session.artistGroups && session.artistGroups.length) renderUniArtistCards(session);
+  }
+
+  for (const track of batch) {
+    const li = buildUniTrackLi(track);
+    insertUniItem(li);
+    session.allItems.push(track);
+    if (session.allItems.length > 600) {
+      session.allItems.splice(0, session.allItems.length - 600);
+    }
+    if (uniSheet && li.getBoundingClientRect().top < sheetTop) insertedAbove = true;
+  }
+
+  updateUniArtistCounts(session);
+
+  if (uniSheet && insertedAbove) {
+    const delta = uniSheet.scrollHeight - beforeHeight;
+    if (delta > 0) uniSheet.scrollTop = beforeTop + delta;
+  }
+}
+
+function updateUniArtistCounts(session) {
+  if (!uniList) return;
+  const groups = session.artistGroups || [];
+  if (!groups.length) return;
+  uniList.querySelectorAll('.uni-artist-card').forEach((card) => {
+    const group = groups.find((item) => item.key === card.dataset.artistKey);
+    if (!group) return;
+    const countEl = card.querySelector('.uni-artist-count');
+    if (countEl) countEl.textContent = t('uniArtistTracks', { n: group.count });
+  });
+}
+
+function uniSectionLabel(section) {
+  if (section === 'artists') return t('uniArtists');
+  if (section === 'exact') return t('uniExact');
+  if (section === 'related') return t('uniRelated');
+  return t('uniSimilar');
+}
+
+function ensureUniHeading(section) {
+  let heading = uniList.querySelector(`li.uni-section-heading[data-section="${section}"]`);
+  if (heading) return heading;
+
+  heading = document.createElement('li');
+  heading.className = 'uni-section-heading';
+  heading.dataset.section = section;
+  heading.setAttribute('role', 'presentation');
+  heading.textContent = uniSectionLabel(section);
+
+  const order = ['artists', 'exact', 'related', 'similar'];
+  const later = order.slice(order.indexOf(section) + 1)
+    .map((name) => uniList.querySelector(`li.uni-section-heading[data-section="${name}"]`))
+    .find(Boolean);
+  uniList.insertBefore(heading, later || null);
+  return heading;
+}
+
+function insertUniItem(li) {
+  const section = li.dataset.section || 'similar';
+  const heading = ensureUniHeading(section);
+  let boundary = null;
+  for (let node = heading.nextElementSibling; node; node = node.nextElementSibling) {
+    if (node.classList.contains('uni-section-heading')) {
+      boundary = node;
+      break;
     }
   }
 
-  const deduped = Array.from(byKey.values())
-    .sort((a, b) => {
-      const aHitmo = isHitmoTrack(a);
-      const bHitmo = isHitmoTrack(b);
-      if (aHitmo !== bHitmo) return aHitmo ? -1 : 1;
-      return (Number(b.qualityKbps) || 0) - (Number(a.qualityKbps) || 0);
-    });
+  let before = boundary;
+  const rank = Number(li.dataset.rank) || 0;
+  const seq = Number(li.dataset.seq) || 0;
+  for (let node = heading.nextElementSibling; node && node !== boundary; node = node.nextElementSibling) {
+    if (!node.classList.contains('zaycev-item')) continue;
+    const nodeRank = Number(node.dataset.rank) || 0;
+    const nodeSeq = Number(node.dataset.seq) || 0;
+    if (nodeRank > rank || (nodeRank === rank && nodeSeq > seq)) {
+      before = node;
+      break;
+    }
+  }
 
-  renderUniTracks(deduped);
-  const failedSuffix = failedSources
-    ? ` · ${IS_RU ? 'не ответили' : 'unavailable'}: ${failedSources}`
-    : '';
-  setUniState(
-    `${IS_RU ? 'Найдено' : 'Found'}: ${deduped.length}${failedSuffix}`,
-    deduped.length ? 'success' : 'empty',
-  );
-  return deduped;
+  uniList.insertBefore(li, before);
+  const filter = uniList.getAttribute('data-artist-filter');
+  if (filter) {
+    if (li.dataset.artist === filter) li.setAttribute('data-artist-match', '1');
+    else li.removeAttribute('data-artist-match');
+  }
 }
 
-/* ---------- Отрисовка результатов ---------- */
+function renderUniArtistCards(session) {
+  const groups = session.artistGroups || [];
+  if (!groups.length || !uniList) return;
 
-function renderUniTracks(tracks) {
-  if (!uniList) return;
-  uniList.innerHTML = '';
-  if (!tracks.length) {
-    setUniState('Ничего не найдено', 'empty');
+  const heading = ensureUniHeading('artists');
+  let boundary = null;
+  for (let node = heading.nextElementSibling; node; node = node.nextElementSibling) {
+    if (node.classList.contains('uni-section-heading') || node.classList.contains('zaycev-item')) {
+      boundary = node;
+      break;
+    }
+  }
+
+  const cards = [];
+  for (const group of groups) {
+    const li = document.createElement('li');
+    li.className = 'uni-artist-card';
+    li.dataset.artist = group.key;
+    li.dataset.artistKey = group.key;
+    li.dataset.rank = String(group.order);
+    li.dataset.match = group.match;
+
+    if (group.image) {
+      const img = document.createElement('img');
+      img.className = 'uni-artist-thumb';
+      img.src = group.image;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => img.remove(), { once: true });
+      li.append(img);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'uni-artist-meta';
+    const name = document.createElement('div');
+    name.className = 'uni-artist-name';
+    name.textContent = group.name;
+    const count = document.createElement('div');
+    count.className = 'uni-artist-count';
+    count.textContent = t('uniArtistTracks', { n: group.count });
+    meta.append(name, count);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'uni-artist-filter';
+    button.dataset.artist = group.key;
+    button.setAttribute('aria-pressed', 'false');
+    button.textContent = t('uniFilterArtist');
+
+    li.append(meta, button);
+    cards.push(li);
+  }
+
+  cards.forEach((card) => uniList.insertBefore(card, boundary));
+}
+
+function toggleUniArtistFilter(key, button) {
+  const active = uniList.getAttribute('data-artist-filter') === key;
+  uniList.querySelectorAll('.uni-artist-filter').forEach((el) => el.setAttribute('aria-pressed', 'false'));
+  uniList.querySelectorAll('[data-artist-match]').forEach((el) => el.removeAttribute('data-artist-match'));
+
+  if (active) {
+    uniList.classList.remove('uni-filtered');
+    uniList.removeAttribute('data-artist-filter');
     return;
   }
 
-  const fragment = document.createDocumentFragment();
-  tracks.forEach((track) => {
-    const li = document.createElement('li');
-    li.className = 'zaycev-item';
-
-    const artUrl = String(track.image || track.thumbnail || '').trim();
-    let thumb = null;
-    if (artUrl) {
-      thumb = document.createElement('img');
-      thumb.className = 'zaycev-thumb';
-      thumb.src = artUrl;
-      thumb.alt = '';
-      thumb.loading = 'lazy';
-      thumb.decoding = 'async';
-      thumb.referrerPolicy = 'no-referrer';
-      thumb.addEventListener('error', () => {
-        thumb.remove();
-        li.classList.remove('has-art');
-      }, { once: true });
-      li.classList.add('has-art');
-    }
-
-    const play = document.createElement('button');
-    play.type = 'button';
-    play.className = 'zaycev-play';
-    play.textContent = 'Слушать';
-    play.addEventListener('click', () => playUniTrack(track));
-
-    const download = document.createElement('button');
-    download.type = 'button';
-    download.className = 'zaycev-download';
-    download.textContent = IS_RU ? 'Скачать' : 'Download';
-    download.title = `${track.artist} - ${track.title}`;
-    download.disabled = UNI_STATE.activeDownloads.has(track.id);
-    download.addEventListener('click', () => downloadUniTrack(track, download));
-
-    const meta = document.createElement('div');
-    meta.className = 'zaycev-meta';
-    const titleEl = document.createElement('button');
-    titleEl.type = 'button';
-    titleEl.className = 'zaycev-title';
-    titleEl.textContent = track.title || 'Трек';
-    titleEl.addEventListener('click', () => {
-      closeUni();
-      void playUniTrack(track);
-    });
-    const artistEl = document.createElement('div');
-    artistEl.className = 'zaycev-artist';
-    artistEl.textContent = [track.artist, track.sourceName, track.version]
-      .filter(Boolean)
-      .join(' · ');
-    const infoEl = document.createElement('div');
-    infoEl.className = 'zaycev-info';
-    infoEl.textContent = [
-      track.qualityKbps ? `${track.qualityKbps} кбит/с` : '',
-      track.duration ? formatTime(track.duration) : '',
-      track.size ? formatSize(track.size) : '',
-    ].filter(Boolean).join(' · ');
-    meta.append(titleEl, artistEl, infoEl);
-
-    const linkHref = String(track.artistUrl || track.sourceUrl || '').trim();
-    if (linkHref) {
-      const link = document.createElement('a');
-      link.className = 'zaycev-source-link';
-      link.href = linkHref;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = track.artistUrl ? 'Об исполнителе' : 'Источник';
-      meta.appendChild(link);
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'zaycev-item-actions';
-    actions.append(play, download);
-    if (thumb) li.append(thumb, meta, actions);
-    else li.append(meta, actions);
-    fragment.appendChild(li);
+  uniList.classList.add('uni-filtered');
+  uniList.setAttribute('data-artist-filter', key);
+  uniList.querySelectorAll('li[data-artist]').forEach((el) => {
+    if (el.dataset.artist === key) el.setAttribute('data-artist-match', '1');
   });
-  uniList.appendChild(fragment);
+  button.setAttribute('aria-pressed', 'true');
+}
+
+function buildUniTrackLi(track) {
+  const li = document.createElement('li');
+  li.className = 'zaycev-item';
+  li.dataset.section = track.tier || 'similar';
+  li.dataset.artist = track.artistKey || '';
+  li.dataset.rank = String(Number(track.score) || 0);
+  li.dataset.seq = String(Number(track.seq) || 0);
+  li.dataset.uniKey = track.uniKey || '';
+  li.dataset.id = track.id || '';
+
+  const artUrl = String(track.image || track.thumbnail || '').trim();
+  let thumb = null;
+  if (artUrl) {
+    thumb = document.createElement('img');
+    thumb.className = 'zaycev-thumb';
+    thumb.src = artUrl;
+    thumb.alt = '';
+    thumb.loading = 'lazy';
+    thumb.decoding = 'async';
+    thumb.referrerPolicy = 'no-referrer';
+    thumb.addEventListener('error', () => {
+      thumb.remove();
+      li.classList.remove('has-art');
+    }, { once: true });
+    li.classList.add('has-art');
+  }
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'zaycev-play';
+  play.textContent = IS_RU ? 'Слушать' : 'Play';
+  play.addEventListener('click', () => playUniTrack(track));
+
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'zaycev-download';
+  download.textContent = IS_RU ? 'Скачать' : 'Download';
+  download.title = `${track.artist} - ${track.title}`;
+  download.disabled = UNI_STATE.activeDownloads.has(track.id);
+  download.addEventListener('click', () => downloadUniTrack(track, download));
+
+  const meta = document.createElement('div');
+  meta.className = 'zaycev-meta';
+  const titleEl = document.createElement('button');
+  titleEl.type = 'button';
+  titleEl.className = 'zaycev-title';
+  titleEl.textContent = track.title || 'Трек';
+  titleEl.addEventListener('click', () => {
+    closeUni();
+    void playUniTrack(track);
+  });
+  const artistEl = document.createElement('div');
+  artistEl.className = 'zaycev-artist';
+  artistEl.textContent = [track.artist, track.sourceName, track.version]
+    .filter(Boolean)
+    .join(' · ');
+  const infoEl = document.createElement('div');
+  infoEl.className = 'zaycev-info';
+  infoEl.textContent = [
+    track.qualityKbps ? `${track.qualityKbps} кбит/с` : '',
+    track.duration ? formatTime(track.duration) : '',
+    track.size ? formatSize(track.size) : '',
+  ].filter(Boolean).join(' · ');
+  meta.append(titleEl, artistEl, infoEl);
+
+  const linkHref = String(track.artistUrl || track.sourceUrl || '').trim();
+  if (linkHref) {
+    const link = document.createElement('a');
+    link.className = 'zaycev-source-link';
+    link.href = linkHref;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = track.artistUrl ? (IS_RU ? 'Об исполнителе' : 'About artist') : (IS_RU ? 'Источник' : 'Source');
+    meta.appendChild(link);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'zaycev-item-actions';
+  actions.append(play, download);
+  if (thumb) li.append(thumb, meta, actions);
+  else li.append(meta, actions);
+  return li;
+}
+
+function setupUniInfiniteScroll() {
+  if (!uniSentinel || !uniSheet) return;
+  if (uniObserver) {
+    uniObserver.disconnect();
+    uniObserver = null;
+  }
+  if (uniScrollHandler) {
+    uniSheet.removeEventListener('scroll', uniScrollHandler);
+    uniScrollHandler = null;
+  }
+
+  if (typeof IntersectionObserver === 'function') {
+    uniObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) maybeLoadMoreUni();
+    }, { root: uniSheet, rootMargin: '600px 0px' });
+    uniObserver.observe(uniSentinel);
+  } else {
+    uniScrollHandler = () => {
+      const remaining = uniSheet.scrollHeight - uniSheet.scrollTop - uniSheet.clientHeight;
+      if (remaining < 200) maybeLoadMoreUni();
+    };
+    uniSheet.addEventListener('scroll', uniScrollHandler, { passive: true });
+  }
+}
+
+function maybeLoadMoreUni() {
+  const session = UNI_SESSION;
+  if (!session || session.loading || session.exhausted || session.error) return;
+  void loadNextUniBatch(session);
 }
 
 /* ---------- Воспроизведение трека из универсального поиска ---------- */
@@ -2708,10 +3149,20 @@ function bindEvents() {
     event.stopPropagation();
     closeUni();
   });
-  uniGo.addEventListener('click', () => unifiedSearch(uniInput.value));
+  uniGo.addEventListener('click', () => startUniSearch(uniInput.value));
   uniInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') unifiedSearch(uniInput.value);
+    if (event.key === 'Enter') startUniSearch(uniInput.value);
   });
+  uniList.addEventListener('click', (event) => {
+    const filterBtn = event.target.closest('.uni-artist-filter');
+    if (!filterBtn) return;
+    toggleUniArtistFilter(filterBtn.dataset.artist, filterBtn);
+  });
+  if (uniRetry) {
+    uniRetry.addEventListener('click', () => {
+      if (UNI_SESSION) void loadNextUniBatch(UNI_SESSION);
+    });
+  }
 
   list.addEventListener('click', (event) => {
     const item = event.target.closest('.track');

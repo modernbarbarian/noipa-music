@@ -236,6 +236,13 @@
     <div class="zaycev-state" id="uniState" hidden></div>
 
     <ul class="zaycev-list" id="uniList"></ul>
+    <div class="uni-sentinel" id="uniSentinel" aria-hidden="true"></div>
+    <div class="uni-loader" id="uniLoader" role="status" aria-live="polite" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="uniLoaderText">Загружаем ещё…</span>
+    </div>
+    <button class="uni-retry" id="uniRetry" type="button" hidden>Повторить</button>
+    <div class="uni-end" id="uniEnd" role="status" hidden>Больше результатов нет</div>
   </section>
 
   <section class="zaycev-sheet" id="vmpSheet" hidden aria-label="Видео → MP3">
@@ -305,6 +312,7 @@
          accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.aiff,.aif,.caf,.m4b">
   <audio id="audio" preload="metadata"></audio>
 
+  <script src="./search-ranking.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./plugins/video-to-mp3/plugin.js" defer></script>
 </body>
