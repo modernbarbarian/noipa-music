@@ -1969,7 +1969,7 @@ async function downloadZaycevTrack(track) {
 
 /* ================= Универсальный поиск и скачивание =================
    Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp,
-   Openverse, Hitmo. Результаты дедуплицируются по
+   Openverse, Hitmo, HitmoX (ru.hitmox.net). Результаты дедуплицируются по
    исполнителю+названию; скачивается наилучшее качество из доступных источников. */
 
 const UNI_STATE = {
@@ -2250,8 +2250,8 @@ async function searchHitmo(query, page = 1, signal = null) {
         ...track,
         title: String(track.title).trim(),
         artist: String(track.artist || '').trim() || 'Hitmo',
-        source: 'Hitmo',
-        sourceName: 'Hitmo',
+        source: String(track.sourceName || track.source || 'Hitmo'),
+        sourceName: String(track.sourceName || track.source || 'Hitmo'),
         qualityKbps: Number(track.qualityKbps ?? track.bitrate) || 0,
         duration: Number(track.duration) || 0,
         size: Number(track.size) || 0,
@@ -2900,7 +2900,9 @@ async function downloadUniTrack(track, button = null) {
     const blob = await res.blob();
     if (!blob.size) throw new Error('empty audio response');
 
-    const isHitmo = track.source === 'Hitmo' || track.sourceName === 'Hitmo' || track.hitmoTrackId;
+    const isHitmo = track.source === 'Hitmo' || track.sourceName === 'Hitmo'
+      || track.source === 'HitmoX' || track.sourceName === 'HitmoX'
+      || track.hitmoTrackId;
     if (isHitmo && !await hasMp3BlobSignature(blob)) throw new Error('response is not MP3 audio');
 
     const downloadName = safeMp3Name(track.artist, track.title);
@@ -2976,8 +2978,11 @@ async function downloadUniTrack(track, button = null) {
 }
 
 async function fetchUniAudioUrl(track, signal = null, prefer = 'download') {
-  // Hitmo: только через Worker; прямые CDN-ссылки не проходят CORS.
-  if (track.source === 'Hitmo' || track.sourceName === 'Hitmo' || track.hitmoTrackId) {
+  // Hitmo / HitmoX: только через Worker; прямые CDN-ссылки не проходят CORS.
+  const isHitmoLike = track.source === 'Hitmo' || track.sourceName === 'Hitmo'
+    || track.source === 'HitmoX' || track.sourceName === 'HitmoX'
+    || track.hitmoTrackId;
+  if (isHitmoLike) {
     const target = prefer === 'play'
       ? (track.playUrl || track.downloadUrl || '')
       : (track.downloadUrl || track.playUrl || '');

@@ -29,6 +29,11 @@ const API_TIMEOUT_MS = 20000;
 const HITMO_BASE_URL = 'https://music.hitmo.net';
 const HITMO_TURBO_BASE_URL = 'https://translated.turbopages.org/proxy_u/ru-en.en/https/music.hitmo.net';
 const HITMO_TRANSLATE_BASE_URL = 'https://music-hitmo-net.translate.goog';
+// Самостоятельный источник: ru.hitmox.net (другой сайт, не зеркало hitmo.net).
+// Ищется параллельно с music.hitmo.net, результаты объединяются.
+// Старый интерфейс: /search?q=..., треки в data-musmeta, аудио /get/... → 302 → *.deliciousoranges.com.
+const HITMO_MIRROR_BASE_URLS = ['https://ru.hitmox.net'];
+const HITMO_MIRROR_DOWNLOAD_HOST_RE = /^cdn\d*\.?deliciousoranges\.com$/i;
 const HITMO_TIMEOUT_MS = 20000;
 const HITMO_SEARCH_LIMIT = 10;
 const HITMO_QUERY_MAX_LENGTH = 200;
@@ -94,8 +99,24 @@ function isAllowedHitmoAudioUrl(rawUrl) {
   if (parsed.username || parsed.password || parsed.hash) return false;
 
   const hostname = parsed.hostname.toLowerCase();
-  if (!HITMO_DOWNLOAD_HOST_RE.test(hostname)) return false;
-  return parsed.pathname.toLowerCase().endsWith('.mp3');
+  if (HITMO_DOWNLOAD_HOST_RE.test(hostname)) {
+    // music.hitmo.net отдаёт файлы напрямую с CDN pdNNNNN.hitmo.net / dNNNNN.hitmo.net.
+    return parsed.pathname.toLowerCase().endsWith('.mp3');
+  }
+  // ru.hitmox.net: /get/music/... и /get/cuts/... на самом сайте 302-ят на
+  // *.deliciousoranges.com — разрешаем и CDN, и относительные пути, чтобы
+  // скачивание можно было проксировать через воркер.
+  if (HITMO_MIRROR_DOWNLOAD_HOST_RE.test(hostname)) {
+    const path = parsed.pathname.toLowerCase().replace(/^\/s\d+\/(?=get\/)/, '/');
+    const isGet = path.startsWith('/get/music/') || path.startsWith('/get/cuts/');
+    return isGet && path.endsWith('.mp3');
+  }
+  if (hostname === 'ru.hitmox.net' || hostname === 'www.ru.hitmox.net') {
+    const path = parsed.pathname.toLowerCase();
+    if (!path.startsWith('/get/music/') && !path.startsWith('/get/cuts/')) return false;
+    return path.endsWith('.mp3') || path.endsWith('.flac') || path.endsWith('.ogg');
+  }
+  return false;
 }
 
 function hitmoContentType(value) {
@@ -141,11 +162,12 @@ function normalizeHitmoTrack(item) {
     ? item.imageInfo.imageUrl
     : '';
   const artist = String(item.artist || '').trim() || 'Hitmo';
+  const isMirror = Boolean(item.mirrorSourceUrl) && String(item.sourceUrl || '').includes('ru.hitmox.net');
 
   return {
     id: `hitmo-${sourceId}`,
-    source: 'Hitmo',
-    sourceName: 'Hitmo',
+    source: isMirror ? 'HitmoX' : 'Hitmo',
+    sourceName: isMirror ? 'HitmoX' : 'Hitmo',
     sourceId,
     hitmoTrackId: Number.isFinite(numericId) ? numericId : sourceId,
     fileId: Number.isFinite(numericId) ? numericId : sourceId,
@@ -162,9 +184,12 @@ function normalizeHitmoTrack(item) {
     downloadUrl,
     playUrl,
     downloadAvailable: Boolean(downloadUrl),
-    sourceUrl: `${HITMO_BASE_URL}/`,
+    sourceUrl: item.sourceUrl || `${HITMO_BASE_URL}/`,
     artistSlug,
-    artistUrl: artistSlug ? `${HITMO_BASE_URL}/artist/${encodeURIComponent(artistSlug)}` : '',
+    artistUrl: artistSlug
+      ? `${HITMO_BASE_URL}/artist/${encodeURIComponent(artistSlug)}`
+      : '',
+    mirrorSourceUrl: item.mirrorSourceUrl || `${HITMO_MIRROR_BASE_URLS[0]}/`,
     artistCollection: item.artistCollection ?? null,
     trackProvider: Array.isArray(item.trackProvider) ? item.trackProvider : [],
     foreign: Boolean(item.foreign),
@@ -187,39 +212,120 @@ function hitmoHtmlItems(html) {
 
   const marker = '"list":[';
   const markerIndex = flight.indexOf(marker);
-  if (markerIndex < 0) return null;
+  if (markerIndex >= 0) {
+    const start = markerIndex + marker.length - 1;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
 
-  const start = markerIndex + marker.length - 1;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-
-  for (let i = start; i < flight.length; i += 1) {
-    const ch = flight[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      continue;
-    }
-    if (ch === '[' || ch === '{') depth += 1;
-    else if (ch === ']' || ch === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        try {
-          const parsed = JSON.parse(flight.slice(start, i + 1));
-          return Array.isArray(parsed) ? parsed : null;
-        } catch {
-          return null;
+    for (let i = start; i < flight.length; i += 1) {
+      const ch = flight[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === '[' || ch === '{') depth += 1;
+      else if (ch === ']' || ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(flight.slice(start, i + 1));
+            return Array.isArray(parsed) ? parsed : null;
+          } catch {
+            return null;
+          }
         }
       }
     }
   }
+
+  // ru.hitmox.net: классический HTML, треки в data-musmeta.
+  const legacy = parseLegacyHitmoItems(html);
+  if (legacy && legacy.length) return legacy;
+
   return null;
+}
+
+function parseLegacyHitmoItems(html) {
+  if (!/tracks__item|data-musmeta/i.test(html)) return null;
+  const items = [];
+  const re = /data-musmeta\s*=\s*'(.*?)'\s*>/g;
+  let match;
+  while ((match = re.exec(html))) {
+    let meta;
+    try {
+      meta = JSON.parse(match[1]);
+    } catch {
+      continue;
+    }
+    const title = String(meta.title || '').trim();
+    const rawId = meta.id || meta.fileId || meta.url || '';
+    if (!title || !rawId) continue;
+
+    const sourceId = String(rawId).replace(/^track-id-/, '');
+    const numericId = Number(sourceId.replace(/[^0-9]/g, ''));
+    const urlRaw = String(meta.url || '').trim();
+    let audioUrl = '';
+    if (urlRaw) {
+      try {
+        audioUrl = new URL(urlRaw, HITMO_MIRROR_BASE_URLS[0]).toString();
+      } catch {
+        audioUrl = urlRaw;
+      }
+    }
+    const downloadRaw = String(meta.download || urlRaw || '').trim();
+    let downloadUrl = '';
+    if (downloadRaw) {
+      try {
+        downloadUrl = new URL(downloadRaw, HITMO_MIRROR_BASE_URLS[0]).toString();
+      } catch {
+        downloadUrl = downloadRaw;
+      }
+    }
+    const bitrateFromName = /_b(\d{3})f?/i.exec(audioUrl);
+    const bitrate = bitrateFromName ? Number(bitrateFromName[1]) : 0;
+    let duration = 0;
+    const timeId = String(meta.id || '');
+    if (timeId) {
+      const durationRe = new RegExp(
+        `data-musid="${timeId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}"[\\s\\S]{0,5000}?track__fulltime[^>]*>([^<]*)<`
+      );
+      const durationMatch = html.match(durationRe);
+      if (durationMatch) {
+        const mmss = durationMatch[1].trim().split(':');
+        if (mmss.length === 2) duration = (Number(mmss[0]) || 0) * 60 + (Number(mmss[1]) || 0);
+        else if (mmss.length === 3) duration = (Number(mmss[0]) || 0) * 3600 + (Number(mmss[1]) || 0) * 60 + (Number(mmss[2]) || 0);
+      }
+    }
+
+    items.push({
+      sourceUrl: `${HITMO_MIRROR_BASE_URLS[0]}/`,
+      mirrorSourceUrl: `${HITMO_MIRROR_BASE_URLS[0]}/`,
+      title,
+      artist: String(meta.artist || '').trim(),
+      id: sourceId,
+      fileId: Number.isFinite(numericId) ? numericId : sourceId,
+      duration,
+      bitrate,
+      size: 0,
+      play: audioUrl,
+      download: downloadUrl,
+      imageInfo: meta.img ? { imageUrl: meta.img } : null,
+      artistSlug: '',
+      artistCollection: null,
+      trackProvider: [],
+      foreign: false,
+      version: '',
+    });
+    if (items.length >= HITMO_SEARCH_LIMIT * 3) break;
+  }
+  return items.length ? items : null;
 }
 
 function hitmoDelay(ms) {
@@ -230,17 +336,16 @@ async function searchHitmoWorker(query) {
   const trimmed = String(query || '').trim();
   if (!trimmed) return [];
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
   const encodedQuery = encodeURIComponent(trimmed.toLowerCase());
-  const upstreamUrl = `${HITMO_BASE_URL}/search/${encodedQuery}`;
+  const headers = {
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+  };
 
-  try {
-    const headers = {
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-    };
+  const searchMain = async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
     const request = (url) => fetch(url, {
       method: 'GET',
       redirect: 'follow',
@@ -249,34 +354,86 @@ async function searchHitmoWorker(query) {
       headers,
     });
 
-    let response = await request(upstreamUrl);
+    let response = await request(`${HITMO_BASE_URL}/search/${encodedQuery}`);
     const statuses = [response.status];
-
     if (!response.ok) {
       await hitmoDelay(250);
       response = await request(`${HITMO_TURBO_BASE_URL}/search/${encodedQuery}`);
       statuses.push(response.status);
     }
-
     if (!response.ok) {
       await hitmoDelay(500);
       const translatedUrl = `${HITMO_TRANSLATE_BASE_URL}/search/${encodedQuery}?_x_tr_sl=ru&_x_tr_tl=en&_x_tr_hl=en`;
       response = await request(translatedUrl);
       statuses.push(response.status);
     }
-
     if (!response.ok) throw new Error(`Hitmo upstream HTTP ${statuses.join('/')}`);
-
     const items = hitmoHtmlItems(await response.text());
     if (!items) throw new Error('Invalid Hitmo HTML response');
+    return items.map(normalizeHitmoTrack).filter(Boolean).slice(0, HITMO_SEARCH_LIMIT);
+  };
 
-    return items
-      .map(normalizeHitmoTrack)
-      .filter(Boolean)
-      .slice(0, HITMO_SEARCH_LIMIT);
-  } finally {
-    clearTimeout(timeout);
+  const searchMirror = async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
+    let ok = false;
+    const items = [];
+    for (const mirror of HITMO_MIRROR_BASE_URLS) {
+      try {
+        const response = await fetch(`${mirror}/search?q=${encodedQuery}`, {
+          method: 'GET',
+          redirect: 'follow',
+          credentials: 'omit',
+          signal: controller.signal,
+          headers,
+        });
+        if (!response.ok) continue;
+        const html = await response.text();
+        const parsed = parseLegacyHitmoItems(html);
+        if (parsed) {
+          for (const item of parsed) items.push(item);
+          ok = true;
+          break;
+        }
+      } catch {
+        // try next mirror
+      }
+    }
+    if (!ok) throw new Error('Hitmo mirror: no valid results');
+    return items.map(normalizeHitmoTrack).filter(Boolean).slice(0, HITMO_SEARCH_LIMIT);
+  };
+
+  const results = await Promise.allSettled([searchMain(), searchMirror()]);
+  // Ищем параллельно в обоих источниках. Мержим так, чтобы результат каждого
+  // источника гарантированно попал в выдачу: берём не более ceil(лимит/2) из
+  // каждого, а оставшиеся слоты — из более полного источника.
+  const perSourceCap = Math.ceil(HITMO_SEARCH_LIMIT / 2);
+  const mainLimit = results[0].status === 'fulfilled' ? Math.min(results[0].value.length, perSourceCap) : 0;
+  const mirrorLimit = results[1].status === 'fulfilled' ? Math.min(results[1].value.length, HITMO_SEARCH_LIMIT - mainLimit) : 0;
+
+  const merged = [];
+  const seen = new Set();
+  if (results[0].status === 'fulfilled') {
+    for (const t of results[0].value.slice(0, mainLimit)) {
+      const key = `${t.artist}::${t.title}::${t.duration}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(t);
+    }
   }
+  if (results[1].status === 'fulfilled') {
+    for (const t of results[1].value.slice(0, mirrorLimit)) {
+      const key = `${t.artist}::${t.title}::${t.duration}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(t);
+    }
+  }
+  if (!merged.length) {
+    const firstError = results.find((r) => r.status === 'rejected');
+    if (firstError) throw firstError.reason;
+  }
+  return merged;
 }
 
 function hitmoStreamHeaders(upstream, contentType) {
@@ -335,6 +492,7 @@ async function handleHitmoDownload(request, url) {
     'Referer': `${HITMO_BASE_URL}/`,
     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
   };
+  const referrers = [HITMO_BASE_URL, ...HITMO_MIRROR_BASE_URLS.map((base) => `${base}/`)];
 
   for (const name of ['range', 'if-range', 'if-none-match', 'if-modified-since']) {
     const value = request.headers.get(name);
@@ -343,28 +501,66 @@ async function handleHitmoDownload(request, url) {
 
   try {
     let upstream = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        upstream = await fetch(targetUrl, {
+    let lastError = null;
+    for (const referrerBase of referrers) {
+      requestHeaders.Referer = referrerBase;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          upstream = await fetch(targetUrl, {
+            method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+            redirect: 'manual',
+            credentials: 'omit',
+            signal: controller.signal,
+            headers: requestHeaders,
+          });
+          lastError = null;
+          if (upstream.ok || upstream.status === 416 || upstream.status < 500 || attempt === 1) break;
+          if (upstream.body) await upstream.body.cancel().catch(() => {});
+          await hitmoDelay(250);
+        } catch (error) {
+          lastError = error;
+          if (attempt === 1) break;
+          await hitmoDelay(250);
+        }
+      }
+      if (upstream && (upstream.ok || upstream.status === 416 || upstream.status < 500)) break;
+      if (upstream && upstream.body) await upstream.body.cancel().catch(() => {});
+      upstream = null;
+    }
+    if (!upstream && lastError) throw lastError;
+    if (!upstream) throw new Error('Hitmo upstream unavailable');
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      // ru.hitmox.net отдаёт /get/... через 302 на *.deliciousoranges.com —
+      // разрешаем редирект только на проверенные хосты.
+      const location = upstream.headers.get('location') || '';
+      if (location && isAllowedHitmoAudioUrl(location)) {
+        if (upstream.body) await upstream.body.cancel().catch(() => {});
+        const redirectUpstream = await fetch(location, {
           method: request.method === 'HEAD' ? 'HEAD' : 'GET',
-          redirect: 'manual',
+          redirect: 'follow',
           credentials: 'omit',
           signal: controller.signal,
           headers: requestHeaders,
         });
-        if (upstream.ok || upstream.status === 416 || upstream.status < 500 || attempt === 1) break;
+        if (redirectUpstream.status === 416) {
+          return new Response(null, {
+            status: 416,
+            headers: hitmoStreamHeaders(redirectUpstream, 'audio/mpeg'),
+          });
+        }
+        if (!redirectUpstream.ok) {
+          if (redirectUpstream.body) await redirectUpstream.body.cancel().catch(() => {});
+          return hitmoJsonResponse(
+            { error: `Upstream redirect returned ${redirectUpstream.status}` },
+            { status: 502 },
+          );
+        }
+        upstream = redirectUpstream;
+      } else {
         if (upstream.body) await upstream.body.cancel().catch(() => {});
-        await hitmoDelay(250);
-      } catch (error) {
-        if (attempt === 1) throw error;
-        await hitmoDelay(250);
+        return hitmoJsonResponse({ error: 'Upstream redirect rejected' }, { status: 502 });
       }
-    }
-    if (!upstream) throw new Error('Hitmo upstream unavailable');
-
-    if (upstream.status >= 300 && upstream.status < 400) {
-      if (upstream.body) await upstream.body.cancel().catch(() => {});
-      return hitmoJsonResponse({ error: 'Upstream redirect rejected' }, { status: 502 });
     }
 
     const contentType = hitmoContentType(upstream.headers.get('content-type'));
