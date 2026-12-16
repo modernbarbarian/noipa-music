@@ -13,7 +13,7 @@ const wantStart = [
   'const HITMO_MIRROR_BASE_URLS',
   'const HITMO_MIRROR_DOWNLOAD_HOST_RE',
   'const HITMO_TIMEOUT_MS',
-  'const HITMO_SEARCH_LIMIT',
+  
   'const HITMO_QUERY_MAX_LENGTH',
   'const HITMO_DOWNLOAD_HOST_RE',
   'function hitmoHtmlItems',

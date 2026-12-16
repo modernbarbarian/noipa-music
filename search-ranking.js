@@ -155,18 +155,19 @@
     return covered / wanted.length;
   }
 
-  function isHitmo(item) {
+  function isPriorityHitmo(item) {
     if (!item) return false;
     if (item.hitmoTrackId !== undefined && item.hitmoTrackId !== null && String(item.hitmoTrackId).trim() !== '') return true;
-    return ['source', 'sourceName', 'uniSource'].some(
-      (key) => String(item[key] || '').replace(/\s+/g, ' ').trim() === 'Hitmo',
-    );
+    return ['source', 'sourceName', 'uniSource'].some((key) => {
+      const name = String(item[key] || '').replace(/\s+/g, ' ').trim();
+      return name === 'Hitmo' || name === 'HitmoX';
+    });
   }
 
   function preferCandidate(current, candidate) {
     if (!current) return candidate;
-    const currentHitmo = isHitmo(current);
-    const candidateHitmo = isHitmo(candidate);
+    const currentHitmo = isPriorityHitmo(current);
+    const candidateHitmo = isPriorityHitmo(candidate);
     if (currentHitmo !== candidateHitmo) return candidateHitmo ? candidate : current;
     const currentQuality = Number(current.qualityKbps) || 0;
     const candidateQuality = Number(candidate.qualityKbps) || 0;
@@ -274,7 +275,10 @@
       let match = '';
       if (group.key === qNorm) match = 'exact';
       else if (q.singleToken && qNorm.length >= 3 && group.key.startsWith(`${qNorm} `)) match = 'prefix';
-      if (!match || group.items.length < 2) continue;
+      // Один трек достаточно, если имя исполнителя точно совпало с запросом:
+      // при поиске группы карточка должна быть первой даже у одного источника.
+      const exactSolo = match === 'exact' && qNorm.length >= 2;
+      if (!match || (group.items.length < 2 && !exactSolo)) continue;
 
       const sortedNames = Array.from(group.names.entries()).sort((a, b) => b[1] - a[1]);
       group.name = sortedNames.length ? sortedNames[0][0] : group.name;

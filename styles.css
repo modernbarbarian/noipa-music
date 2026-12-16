@@ -144,6 +144,133 @@ body {
 
 body.np-open { overflow: hidden; }
 
+.app-tab { min-width: 0; }
+.development-page {
+  min-height: calc(100dvh - 190px);
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.development-page h2 { margin: 0; font-size: 22px; color: var(--muted); }
+
+.bottom-nav {
+  position: fixed;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(68px + var(--safe-bottom));
+  padding: 7px 8px var(--safe-bottom);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--topbar-bg);
+  border-top: 0.5px solid var(--glass-edge);
+  backdrop-filter: blur(30px) saturate(1.5);
+  -webkit-backdrop-filter: blur(30px) saturate(1.5);
+}
+.bottom-nav-item {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  font-size: 10px;
+  cursor: pointer;
+}
+.bottom-nav-item.active { color: var(--accent); }
+.bottom-nav-item svg { flex: none; }
+.bottom-nav-item span { white-space: nowrap; }
+
+.library-search {
+  position: relative;
+  margin: 12px 16px 16px;
+}
+.library-search input {
+  width: 100%;
+  height: 38px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--field-bg);
+  color: var(--text);
+  padding: 0 12px 0 34px;
+  font-size: 16px;
+}
+.library-search .search-icon { position: absolute; left: 10px; top: 11px; z-index: 1; color: var(--muted); }
+.songs-entry {
+  width: calc(100% - 32px);
+  height: 56px;
+  margin: 0 16px 14px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 18px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.library-search-wrap {
+  margin: 12px 16px 14px;
+}
+
+.quick-songs {
+  margin: 0 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row;
+  gap: 14px 10px;
+}
+.quick-track { position: relative; min-width: 0; }
+.quick-track-art {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--art-ring);
+}
+.quick-track-art img { width: 100%; height: 100%; object-fit: cover; }
+.quick-track-play {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(10px);
+}
+.quick-track-title,
+.quick-track-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-track-title { margin-top: 7px; font-size: 14px; font-weight: 650; }
+.quick-track-artist { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.songs-back {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 12px 0;
+  padding: 4px;
+  font-size: 16px;
+}
+
 button { font: inherit; color: inherit; }
 
 button:focus-visible,
@@ -254,6 +381,7 @@ h1 {
 body.has-player .content {
   padding-bottom: calc(112px + var(--safe-bottom));
 }
+body.has-player .bottom-nav { bottom: 0; }
 
 .section-title {
   margin: 16px 16px 6px;
@@ -438,7 +566,7 @@ body.has-player .content {
   position: fixed;
   left: 8px;
   right: 8px;
-  bottom: calc(8px + var(--safe-bottom));
+  bottom: calc(76px + var(--safe-bottom));
   z-index: 20;
   background: var(--mini-bg);
   border: 0.5px solid var(--mini-border);
@@ -921,6 +1049,12 @@ body.has-player .toast { bottom: calc(100px + var(--safe-bottom)); }
 
 .uni-btn:active { opacity: 0.6; }
 
+.search-tab-sheet {
+  bottom: 68px;
+  height: calc(100dvh - 68px - var(--safe-bottom));
+  z-index: 15;
+}
+
 .zaycev-sheet {
   position: fixed;
   inset: 0;
@@ -940,7 +1074,10 @@ body.has-player .toast { bottom: calc(100px + var(--safe-bottom)); }
 
 .zaycev-sheet-header h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 34px;
+  line-height: 1.1;
+  letter-spacing: 0.2px;
+  font-weight: 700;
 }
 
 .zaycev-close {

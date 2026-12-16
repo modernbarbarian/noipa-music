@@ -288,9 +288,7 @@ const progressText = document.getElementById('progressText');
 const addBtn = document.getElementById('addBtn');
 const addBtn2 = document.getElementById('addBtn2');
 
-const uniBtn = document.getElementById('uniBtn');
 const uniSheet = document.getElementById('uniSheet');
-const uniClose = document.getElementById('uniClose');
 const uniInput = document.getElementById('uniInput');
 const uniGo = document.getElementById('uniGo');
 const uniState = document.getElementById('uniState');
@@ -582,13 +580,76 @@ function createTrackRow(track) {
   return item;
 }
 
+let libraryView = 'overview';
+
+function createQuickTrackCard(track) {
+  const card = document.createElement('article');
+  card.className = 'quick-track';
+  card.dataset.id = track.id;
+
+  const art = createArt(track);
+  art.className = 'quick-track-art';
+
+  const play = document.createElement('button');
+  play.className = 'quick-track-play';
+  play.type = 'button';
+  play.setAttribute('aria-label', `Играть: ${track.title || track.name || 'Без названия'}`);
+  play.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 5.6a1.2 1.2 0 0 1 1.8-1l9.1 6.4a1.2 1.2 0 0 1 0 2l-9.1 6.4a1.2 1.2 0 0 1-1.8-1z"/></svg>';
+
+  const title = document.createElement('div');
+  title.className = 'quick-track-title';
+  title.textContent = track.title || stripExtension(track.name) || 'Без названия';
+
+  const artist = document.createElement('div');
+  artist.className = 'quick-track-artist';
+  artist.textContent = track.artist || 'Аудио';
+
+  card.append(art, play, title, artist);
+  return card;
+}
+
+function renderQuickSongs() {
+  const quickSongs = document.getElementById('quickSongs');
+  if (!quickSongs) return;
+  quickSongs.textContent = '';
+  const tracks = filteredTracks().slice(0, 6);
+  tracks.forEach((track) => quickSongs.appendChild(createQuickTrackCard(track)));
+  quickSongs.dataset.count = String(tracks.length);
+  quickSongs.hidden = tracks.length === 0;
+}
+
+function setActiveTab(tabName) {
+  document.querySelectorAll('[data-tab]').forEach((tab) => {
+    tab.hidden = tab.dataset.tab !== tabName;
+  });
+  document.querySelectorAll('[data-tab-target]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.tabTarget === tabName);
+  });
+
+  const topTitle = document.querySelector('.topbar .titles h1');
+  const titles = { home: 'Главная', search: 'Поиск', library: 'Медиатека', settings: 'Настройки' };
+  if (topTitle) topTitle.textContent = titles[tabName] || 'Медиатека';
+  if (stats) stats.hidden = tabName !== 'library';
+
+  if (tabName === 'library') {
+    const topActions = document.querySelector('.topbar-actions');
+    if (topActions) topActions.hidden = false;
+  } else {
+    const topActions = document.querySelector('.topbar-actions');
+    if (topActions) topActions.hidden = true;
+  }
+
+  if (tabName === 'search') openUni();
+  else if (!uniSheet.hidden) closeUni();
+}
+
 function renderLibrary() {
   const tracks = filteredTracks();
   const total = state.tracks.length;
 
   empty.hidden = total > 0;
-  searchWrap.hidden = total === 0;
-  sectionTitle.hidden = total === 0;
+  if (searchWrap) searchWrap.hidden = total === 0;
+  if (sectionTitle) sectionTitle.hidden = total === 0;
   noResults.hidden = !(total > 0 && tracks.length === 0);
   list.hidden = tracks.length === 0;
 
@@ -598,6 +659,15 @@ function renderLibrary() {
   list.appendChild(fragment);
 
   updateStats();
+  renderQuickSongs();
+
+  const overview = document.getElementById('libraryOverview');
+  const songsPage = document.getElementById('songsPage');
+  if (overview) overview.hidden = libraryView !== 'overview';
+  if (songsPage) songsPage.hidden = libraryView !== 'songs';
+  list.hidden = libraryView !== 'songs' || tracks.length === 0;
+  empty.hidden = libraryView !== 'songs' || total > 0;
+  noResults.hidden = libraryView !== 'songs' || !(total > 0 && tracks.length === 0);
 }
 
 async function loadLibrary() {
@@ -1968,8 +2038,8 @@ async function downloadZaycevTrack(track) {
 }
 
 /* ================= Универсальный поиск и скачивание =================
-   Поиск по открытым источникам: Internet Archive, Zaycev, SoundCloud, Bandcamp,
-   Openverse, Hitmo, HitmoX (ru.hitmox.net). Результаты дедуплицируются по
+   Поиск по открытым источникам: Internet Archive, Zaycev, Openverse,
+   Hitmo, HitmoX (ru.hitmox.net — самостоятельный источник). Результаты дедуплицируются по
    исполнителю+названию; скачивается наилучшее качество из доступных источников. */
 
 const UNI_STATE = {
@@ -1980,13 +2050,15 @@ const UNI_STATE = {
 // Тот же Cloudflare Worker, что проксирует YouTube-аудио для Video→MP3.
 const UNI_WORKER_BASE = String(YOUTUBE_API_BASES[0] || '').replace(/\/+$/, '');
 
+// Таймауты на источник: медленный сайт не должен задерживать всю пачку.
+const UNI_TIMEOUT_JSON_MS = 8000;
+
 const UNI_SOURCES = [
-  { name: 'Internet Archive', fetchPage: searchInternetArchive, qualityKbps: 192 },
-  { name: 'Zaycev', fetchPage: searchZaycevUnified, qualityKbps: 320 },
-  { name: 'SoundCloud', fetchPage: searchSoundCloud, qualityKbps: 128 },
-  { name: 'Bandcamp', fetchPage: searchBandcamp, qualityKbps: 128 },
-  { name: 'Openverse', fetchPage: searchOpenverse, qualityKbps: 128 },
   { name: 'Hitmo', fetchPage: searchHitmo, qualityKbps: 128 },
+  { name: 'HitmoX', fetchPage: searchHitmoX, qualityKbps: 128 },
+  { name: 'Zaycev', fetchPage: searchZaycevUnified, qualityKbps: 320 },
+  { name: 'Internet Archive', fetchPage: searchInternetArchive, qualityKbps: 192 },
+  { name: 'Openverse', fetchPage: searchOpenverse, qualityKbps: 128 },
 ];
 
 function setUniState(message, kind = 'loading') {
@@ -2038,7 +2110,7 @@ function normalizeUniKey(artist, title) {
   return `${s(artist)}:::${s(title)}`;
 }
 
-async function fetchWithTimeout(url, opts = {}, ms = 15000) {
+async function fetchWithTimeout(url, opts = {}, ms = 8000) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ms);
   const external = opts.signal || null;
@@ -2059,10 +2131,12 @@ async function fetchWithTimeout(url, opts = {}, ms = 15000) {
 
 async function searchInternetArchive(query, page = 1, signal = null) {
   const rows = 30;
-  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}&fl[]=identifier,title,creator,date&rows=${rows}&page=${page}&output=json`;
+  // Только музыка: без mediatype/collection архив отдаёт подкасты.
+  const archiveQuery = `${query} AND mediatype:audio AND collection:(audio_music OR opensource_audio)`;
+  const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(archiveQuery)}&fl[]=identifier,title,creator,date&rows=${rows}&page=${page}&output=json`;
   try {
-    const res = await fetchWithTimeout(url, { signal }, 15000);
-    if (!res.ok) return { items: [], hasMore: false };
+    const res = await fetchWithTimeout(url, { signal }, UNI_TIMEOUT_JSON_MS);
+    if (!res.ok) throw new Error(`Internet Archive HTTP ${res.status}`);
     const data = await res.json();
     const docs = data.response?.docs || [];
     const numFound = Number(data.response?.numFound) || 0;
@@ -2082,7 +2156,7 @@ async function searchInternetArchive(query, page = 1, signal = null) {
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     console.warn('Internet Archive search failed:', error);
-    return { items: [], hasMore: false };
+    throw error;
   }
 }
 
@@ -2091,8 +2165,8 @@ async function searchInternetArchive(query, page = 1, signal = null) {
 async function searchZaycevUnified(query, page = 1, signal = null) {
   try {
     const searchUrl = `https://zaycev.net/api/external/pages/search/tracks?q=${encodeURIComponent(query)}&page=${page}&limit=30`;
-    const response = await fetchWithTimeout(searchUrl, { signal }, 15000);
-    if (!response.ok) return { items: [], hasMore: false };
+    const response = await fetchWithTimeout(searchUrl, { signal }, UNI_TIMEOUT_JSON_MS);
+    if (!response.ok) throw new Error(`Zaycev HTTP ${response.status}`);
     const data = await response.json();
     const trackIds = data.trackIds || [];
     const tracksInfo = data.tracksInfo || {};
@@ -2118,86 +2192,7 @@ async function searchZaycevUnified(query, page = 1, signal = null) {
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     console.warn('Zaycev unified search failed:', error);
-    return { items: [], hasMore: false };
-  }
-}
-
-/* ---------- SoundCloud (public page, best effort) ---------- */
-
-async function searchSoundCloud(query, page = 1, signal = null) {
-  if (page > 1) return { items: [], hasMore: false };
-  try {
-    // SoundCloud public search page — scrape embedded JSON
-    const url = `https://soundcloud.com/search?q=${encodeURIComponent(query)}`;
-    const res = await fetchWithTimeout(url, { signal }, 15000);
-    if (!res.ok) return { items: [], hasMore: false };
-    const html = await res.text();
-    const results = [];
-    // Look for track data in the page
-    const trackMatches = html.matchAll(/"permalink_url":"([^"]+)".*?"title":"([^"]+)".*?"username":"([^"]+)"/gs);
-    let count = 0;
-    for (const m of trackMatches) {
-      if (count >= 10) break;
-      const permalink = m[1];
-      const title = m[2].replace(/\\"/g, '"');
-      const username = m[3].replace(/\\"/g, '"');
-      const trackId = permalink.split('/').pop();
-      results.push({
-        id: `sc-${trackId}`,
-        source: 'SoundCloud',
-        sourceId: trackId,
-        title,
-        artist: username,
-        duration: 0,
-        qualityKbps: 128,
-        downloadUrl: permalink,
-        thumbnail: '',
-      });
-      count++;
-    }
-    return { items: results, hasMore: false };
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error;
-    console.warn('SoundCloud search failed:', error);
-    return { items: [], hasMore: false };
-  }
-}
-
-/* ---------- Bandcamp (public search, best effort) ---------- */
-
-async function searchBandcamp(query, page = 1, signal = null) {
-  if (page > 1) return { items: [], hasMore: false };
-  try {
-    const url = `https://bandcamp.com/search?q=${encodeURIComponent(query)}&item_type=t`;
-    const res = await fetchWithTimeout(url, { signal }, 15000);
-    if (!res.ok) return { items: [], hasMore: false };
-    const html = await res.text();
-    const results = [];
-    const itemMatches = html.matchAll(/<div class="result-item[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>.*?<div class="artist">(.*?)<\/div>/gs);
-    let count = 0;
-    for (const m of itemMatches) {
-      if (count >= 10) break;
-      const href = m[1];
-      const title = m[2].replace(/<[^>]*>/g, '').trim();
-      const artist = m[3].replace(/<[^>]*>/g, '').trim();
-      results.push({
-        id: `bc-${href.split('/').pop() || Date.now()}`,
-        source: 'Bandcamp',
-        sourceId: href,
-        title,
-        artist,
-        duration: 0,
-        qualityKbps: 128,
-        downloadUrl: `https://bandcamp.com${href.startsWith('/') ? '' : ''}${href}`,
-        thumbnail: '',
-      });
-      count++;
-    }
-    return { items: results, hasMore: false };
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error;
-    console.warn('Bandcamp search failed:', error);
-    return { items: [], hasMore: false };
+    throw error;
   }
 }
 
@@ -2205,9 +2200,10 @@ async function searchBandcamp(query, page = 1, signal = null) {
 
 async function searchOpenverse(query, page = 1, signal = null) {
   try {
-    const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&page=${page}&page_size=30`;
-    const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' }, signal }, 15000);
-    if (!res.ok) return { items: [], hasMore: false };
+    // Анонимный доступ Openverse разрешает не больше 20 записей на страницу.
+    const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(query)}&page=${page}&page_size=20`;
+    const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' }, signal }, UNI_TIMEOUT_JSON_MS);
+    if (!res.ok) throw new Error(`Openverse HTTP ${res.status}`);
     const data = await res.json();
     const items = (data.results || []).map((track) => ({
       id: `ov-${track.id}`,
@@ -2220,48 +2216,61 @@ async function searchOpenverse(query, page = 1, signal = null) {
       downloadUrl: track.url || '',
       thumbnail: track.thumbnail || '',
     })).filter((row) => row.title && row.downloadUrl);
-    return { items, hasMore: items.length >= 30 };
+    return { items, hasMore: items.length >= 20 };
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     console.warn('Openverse search failed:', error);
-    return { items: [], hasMore: false };
+    throw error;
   }
 }
 
 /* ---------- Hitmo (proxied search + audio) ---------- */
 
-async function searchHitmo(query, page = 1, signal = null) {
+async function searchHitmoLike(query, page, signal, source = 'hitmo') {
   if (page > 1) return { items: [], hasMore: false };
   const trimmed = String(query || '').trim();
   if (!trimmed) return { items: [], hasMore: false };
 
   try {
     const res = await fetchWithTimeout(
-      `${UNI_WORKER_BASE}/hitmo-search?q=${encodeURIComponent(trimmed)}`,
+      `${UNI_WORKER_BASE}/hitmo-search?q=${encodeURIComponent(trimmed)}&source=${source}&page=${Math.max(1, Number(page) || 1)}`,
       { headers: { Accept: 'application/json' }, credentials: 'omit', signal },
-      15000,
+      UNI_TIMEOUT_JSON_MS,
     );
-    if (!res.ok) return { items: [], hasMore: false };
+    if (!res.ok) throw new Error(`Hitmo proxy HTTP ${res.status}`);
     const data = await res.json();
-    if (!Array.isArray(data.tracks)) return { items: [], hasMore: false };
+    if (!Array.isArray(data.tracks)) throw new Error('Hitmo proxy: no tracks array');
     const items = data.tracks
       .filter((track) => track && typeof track.title === 'string' && track.title.trim())
       .map((track) => ({
         ...track,
         title: String(track.title).trim(),
-        artist: String(track.artist || '').trim() || 'Hitmo',
-        source: String(track.sourceName || track.source || 'Hitmo'),
-        sourceName: String(track.sourceName || track.source || 'Hitmo'),
+        artist: String(track.artist || '').trim() || (source === 'hitmox' ? 'HitmoX' : 'Hitmo'),
+        source: String(track.sourceName || track.source || (source === 'hitmox' ? 'HitmoX' : 'Hitmo')),
+        sourceName: String(track.sourceName || track.source || (source === 'hitmox' ? 'HitmoX' : 'Hitmo')),
         qualityKbps: Number(track.qualityKbps ?? track.bitrate) || 0,
         duration: Number(track.duration) || 0,
         size: Number(track.size) || 0,
       }));
-    return { items, hasMore: false };
+    return {
+      items,
+      hasMore: source === 'hitmox'
+        ? data.hasMore === true || items.length >= 48
+        : false,
+    };
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
-    console.warn('Hitmo search failed:', error);
-    return { items: [], hasMore: false };
+    console.warn(`Hitmo (${source}) search failed:`, error);
+    throw error;
   }
+}
+
+async function searchHitmo(query, page = 1, signal = null) {
+  return searchHitmoLike(query, page, signal, 'hitmo');
+}
+
+async function searchHitmoX(query, page = 1, signal = null) {
+  return searchHitmoLike(query, page, signal, 'hitmox');
 }
 
 /* ---------- Универсальный поиск: сессия, ранжирование, порции ---------- */
@@ -3136,6 +3145,30 @@ function pickFiles() {
 }
 
 function bindEvents() {
+  document.querySelectorAll('[data-tab-target]').forEach((button) => {
+    button.addEventListener('click', () => setActiveTab(button.dataset.tabTarget));
+  });
+
+  const songsEntry = document.getElementById('songsEntry');
+  const songsBack = document.getElementById('songsBack');
+  if (songsEntry) songsEntry.addEventListener('click', () => {
+    libraryView = 'songs';
+    renderLibrary();
+  });
+  if (songsBack) songsBack.addEventListener('click', () => {
+    libraryView = 'overview';
+    renderLibrary();
+  });
+
+  const quickSongs = document.getElementById('quickSongs');
+  if (quickSongs) quickSongs.addEventListener('click', (event) => {
+    const card = event.target.closest('.quick-track');
+    if (!card) return;
+    const id = card.dataset.id;
+    if (id === state.currentId) togglePlay();
+    else playById(id, { rebuildQueue: true });
+  });
+
   addBtn.addEventListener('click', pickFiles);
   addBtn2.addEventListener('click', pickFiles);
 
@@ -3146,8 +3179,6 @@ function bindEvents() {
     if (files.length) importFiles(files);
   });
 
-  uniBtn.addEventListener('click', openUni);
-  uniClose.addEventListener('click', closeUni);
   uniSheet.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
@@ -3242,6 +3273,8 @@ function bindEvents() {
       closeNowPlaying();
     }
   });
+
+  setActiveTab('library');
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
