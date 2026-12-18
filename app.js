@@ -1836,20 +1836,21 @@ async function zaycevSearch() {
   await startUniSearch(query);
 }
 
-async function fetchZaycevStreamUrl(trackId) {
+async function fetchZaycevStreamUrl(trackId, signal = null) {
   const metaUrl = `https://zaycev.net/api/external/track/filezmeta`;
-  const metaRes = await fetch(metaUrl, {
+  const metaRes = await fetchWithTimeout(metaUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ trackIds: [trackId], subscription: false }),
-  });
+    signal,
+  }, UNI_TIMEOUT_JSON_MS);
   if (!metaRes.ok) throw new Error('meta failed');
   const meta = await metaRes.json();
   const hash = meta.tracks?.[0]?.streaming;
   if (!hash) throw new Error('no stream');
 
   const playUrl = `https://zaycev.net/api/external/track/play/${hash}`;
-  const playRes = await fetch(playUrl);
+  const playRes = await fetchWithTimeout(playUrl, { signal }, UNI_TIMEOUT_JSON_MS);
   if (!playRes.ok) throw new Error('play failed');
   const playData = await playRes.json();
   const audioUrl = playData.url;
@@ -1861,23 +1862,24 @@ async function fetchZaycevStreamUrl(trackId) {
    server exchanges for a direct link to the final CDN MP3. The CDN sends
    Access-Control-Allow-Origin: *, so the blob can be fetched cross-origin.
    Falls back to the streaming URL if no separate download hash exists. */
-async function fetchZaycevDownloadUrl(trackId) {
+async function fetchZaycevDownloadUrl(trackId, signal = null) {
   const metaUrl = `https://zaycev.net/api/external/track/filezmeta`;
-  const metaRes = await fetch(metaUrl, {
+  const metaRes = await fetchWithTimeout(metaUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ trackIds: [trackId], subscription: true }),
-  });
+    signal,
+  }, UNI_TIMEOUT_JSON_MS);
   if (!metaRes.ok) throw new Error('meta failed');
   const meta = await metaRes.json();
   const track = meta.tracks?.[0];
   const hash = track?.download || track?.streaming;
   if (!hash) throw new Error('no download');
 
-  if (!track?.download) return fetchZaycevStreamUrl(trackId);
+  if (!track?.download) return fetchZaycevStreamUrl(trackId, signal);
 
   const dlUrl = `https://zaycev.net/api/external/track/download/${hash}`;
-  const dlRes = await fetch(dlUrl);
+  const dlRes = await fetchWithTimeout(dlUrl, { signal }, UNI_TIMEOUT_JSON_MS);
   if (!dlRes.ok) throw new Error('download meta failed');
   const audioUrl = (await dlRes.text()).trim();
   if (!audioUrl) throw new Error('no url');
@@ -2129,6 +2131,104 @@ async function fetchWithTimeout(url, opts = {}, ms = 8000) {
 
 /* ---------- Internet Archive ---------- */
 
+const UNI_ARCHIVE_CACHE = new Map();
+const UNI_ARCHIVE_CACHE_TTL_MS = 30 * 60 * 1000;
+const UNI_ARCHIVE_CONCURRENCY = 6;
+const UNI_ARCHIVE_AUDIO_EXT_RE = /\.(mp3|ogg|oga|opus|flac|m4a)$/i;
+
+function parseArchiveBitrate(value) {
+  const match = String(value ?? '').match(/\d+/);
+  const bitrate = match ? Number(match[0]) : 0;
+  return Number.isFinite(bitrate) && bitrate > 0 ? Math.round(bitrate) : 0;
+}
+
+function isEligibleArchiveAudioFile(file) {
+  if (!file || typeof file !== 'object') return false;
+  const name = String(file.name || '').trim();
+  if (!name || name.startsWith('__') || /(^|\/)private(\/|$)/i.test(name)) return false;
+  if (file.private === true || String(file.private || '').toLowerCase() === 'true') return false;
+  if (!UNI_ARCHIVE_AUDIO_EXT_RE.test(name)) return false;
+  const format = String(file.format || '').toLowerCase();
+  return !/^(video|text|image|metadata)/.test(format);
+}
+
+function chooseArchiveAudioFile(files) {
+  let best = null;
+  let bestMp3 = false;
+  let bestBitrate = 0;
+  let bestSize = 0;
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!isEligibleArchiveAudioFile(file)) continue;
+    const name = String(file.name).trim();
+    const ext = (name.match(UNI_ARCHIVE_AUDIO_EXT_RE) || [''])[0].toLowerCase();
+    const isMp3 = ext === '.mp3';
+    const bitrate = parseArchiveBitrate(file.bitrate);
+    const size = Number(file.size) || 0;
+    if (best) {
+      if (bestMp3 !== isMp3 && !isMp3) continue;
+      if (bestMp3 === isMp3 && bitrate < bestBitrate) continue;
+      if (bestMp3 === isMp3 && bitrate === bestBitrate && size <= bestSize) continue;
+    }
+    const durationValue = Number(String(file.length || '').trim());
+    best = {
+      name,
+      format: String(file.format || ''),
+      bitrate: bitrate || 192,
+      size,
+      duration: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : 0,
+    };
+    bestMp3 = isMp3;
+    bestBitrate = bitrate;
+    bestSize = size;
+  }
+  return best;
+}
+
+function archiveDownloadUrl(identifier, fileName) {
+  const path = String(fileName || '').split('/').map((part) => encodeURIComponent(part)).join('/');
+  return `https://archive.org/download/${encodeURIComponent(identifier)}/${path}`;
+}
+
+async function loadArchiveAudioFile(identifier, signal = null) {
+  const key = String(identifier || '').trim();
+  if (!key) return null;
+  const cached = UNI_ARCHIVE_CACHE.get(key);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) return cached.file;
+    UNI_ARCHIVE_CACHE.delete(key);
+  }
+
+  const res = await fetchWithTimeout(
+    `https://archive.org/metadata/${encodeURIComponent(key)}`,
+    { headers: { Accept: 'application/json' }, signal },
+    UNI_TIMEOUT_JSON_MS,
+  );
+  if (!res.ok) throw new Error(`Internet Archive metadata HTTP ${res.status}`);
+  const data = await res.json();
+  const file = chooseArchiveAudioFile(data?.files);
+  UNI_ARCHIVE_CACHE.set(key, {
+    identifier: key,
+    expiresAt: Date.now() + UNI_ARCHIVE_CACHE_TTL_MS,
+    file,
+  });
+  return file;
+}
+
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const run = async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  const runners = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: runners }, () => run()));
+  return results;
+}
+
 async function searchInternetArchive(query, page = 1, signal = null) {
   const rows = 30;
   // Только музыка: без mediatype/collection архив отдаёт подкасты.
@@ -2140,17 +2240,31 @@ async function searchInternetArchive(query, page = 1, signal = null) {
     const data = await res.json();
     const docs = data.response?.docs || [];
     const numFound = Number(data.response?.numFound) || 0;
-    const items = docs.map((doc) => ({
-      id: `ia-${doc.identifier}`,
-      source: 'Internet Archive',
-      sourceId: doc.identifier,
-      title: doc.title || 'Без названия',
-      artist: doc.creator || 'Internet Archive',
-      duration: 0,
-      qualityKbps: 192,
-      downloadUrl: `https://archive.org/download/${doc.identifier}/${doc.identifier}_v2.mp3`,
-      thumbnail: '',
-    }));
+    const resolved = await mapWithConcurrency(docs, UNI_ARCHIVE_CONCURRENCY, async (doc) => {
+      const identifier = String(doc?.identifier || '').trim();
+      if (!identifier) return null;
+      let file;
+      try {
+        file = await loadArchiveAudioFile(identifier, signal);
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        return null;
+      }
+      if (!file) return null;
+      return {
+        id: `ia-${identifier}`,
+        source: 'Internet Archive',
+        sourceId: identifier,
+        title: doc.title || 'Без названия',
+        artist: doc.creator || 'Internet Archive',
+        duration: Math.round(file.duration || 0),
+        qualityKbps: file.bitrate,
+        size: file.size,
+        downloadUrl: archiveDownloadUrl(identifier, file.name),
+        thumbnail: '',
+      };
+    });
+    const items = resolved.filter(Boolean);
     const hasMore = docs.length >= rows && (!numFound || page * rows < numFound);
     return { items, hasMore };
   } catch (error) {
@@ -2825,7 +2939,13 @@ async function playUniTrack(track) {
   setUniState('Загружаем…', 'loading');
   try {
     const audioUrl = await fetchUniAudioUrl(track, null, 'play');
-    if (!audioUrl) throw new Error('Нет ссылки на аудио');
+    if (!audioUrl) {
+      setUniState(
+        IS_RU ? 'Этот трек сейчас недоступен для прослушивания' : 'This track is currently unavailable for playback',
+        'error',
+      );
+      return;
+    }
 
     const id = `uni-${Date.now()}`;
     const record = {
@@ -2876,6 +2996,132 @@ async function playUniTrack(track) {
 
 /* ---------- Скачивание наилучшего качества ---------- */
 
+function isHitmoWorkerAudioUrl(url) {
+  return Boolean(UNI_WORKER_BASE)
+    && typeof url === 'string'
+    && url.startsWith(`${UNI_WORKER_BASE}/hitmo-download?`);
+}
+
+function directHitmoAudioUrl(track) {
+  const isHitmo = track && (track.source === 'Hitmo' || track.sourceName === 'Hitmo');
+  if (!isHitmo || track.hitmoXSourceUrl) return '';
+  return String(track.downloadUrl || track.playUrl || '');
+}
+
+function triggerDirectAudioDownload(url) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function linkAbortController(signal) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  if (signal?.aborted) controller.abort(signal.reason);
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  return {
+    controller,
+    cleanup: () => signal?.removeEventListener('abort', onAbort),
+  };
+}
+
+function validateAudioContentType(contentType) {
+  const normalized = String(contentType || '').toLowerCase();
+  if (normalized.startsWith('video/')
+    || normalized.startsWith('text/')
+    || normalized.startsWith('application/json')
+    || normalized.startsWith('application/xml')) {
+    throw new Error(`unsupported content type: ${normalized}`);
+  }
+  return normalized;
+}
+
+async function fetchAudioBlobWithStallTimeout(url, signal, stallMs = 5000, connectMs = 10000) {
+  const { controller, cleanup } = linkAbortController(signal);
+  let stallTimer = null;
+  let connectTimer = null;
+  let localTimeout = null;
+  try {
+    let res;
+    try {
+      connectTimer = setTimeout(() => {
+        localTimeout = new Error('audio response timeout');
+        controller.abort();
+      }, connectMs);
+      res = await fetch(url, { credentials: 'omit', signal: controller.signal });
+    } catch (error) {
+      if (localTimeout) throw localTimeout;
+      throw error;
+    } finally {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    if (!res.ok) throw new Error(`audio fetch ${res.status}`);
+    const contentType = validateAudioContentType(res.headers.get('content-type') || 'audio/mpeg');
+    if (!res.body) {
+      const blob = await res.blob();
+      return { blob, contentType };
+    }
+
+    const reader = res.body.getReader();
+    const parts = [];
+    try {
+      while (true) {
+        let result;
+        try {
+          result = await new Promise((resolve, reject) => {
+            stallTimer = setTimeout(() => {
+              localTimeout = new Error('audio response stalled');
+              controller.abort();
+              reject(localTimeout);
+            }, stallMs);
+            reader.read().then(resolve, (error) => reject(localTimeout || error));
+          });
+        } finally {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+        if (result.done) break;
+        if (result.value?.byteLength) parts.push(result.value);
+      }
+    } finally {
+      clearTimeout(stallTimer);
+    }
+    return { blob: new Blob(parts, { type: contentType }), contentType };
+  } finally {
+    clearTimeout(connectTimer);
+    clearTimeout(stallTimer);
+    cleanup();
+  }
+}
+
+async function fetchUniAudioBlob(audioUrl, signal, track = null) {
+  if (isHitmoWorkerAudioUrl(audioUrl)) {
+    try {
+      return await fetchAudioBlobWithStallTimeout(audioUrl, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const directUrl = directHitmoAudioUrl(track);
+      if (directUrl) {
+        console.warn('Прокси не отдал аудио, скачиваем напрямую:', error);
+        triggerDirectAudioDownload(directUrl);
+        return { directDownload: true };
+      }
+      throw error;
+    }
+  }
+
+  const res = await fetch(audioUrl, { credentials: 'omit', signal });
+  if (!res.ok) throw new Error(`audio fetch ${res.status}`);
+  const contentType = validateAudioContentType(res.headers.get('content-type') || '');
+  return { blob: await res.blob(), contentType };
+}
+
 async function downloadUniTrack(track, button = null) {
   const key = track.id;
   if (UNI_STATE.activeDownloads.has(key)) return;
@@ -2893,20 +3139,23 @@ async function downloadUniTrack(track, button = null) {
   let insertedId = '';
   try {
     const audioUrl = await fetchUniAudioUrl(track, abort.signal, 'download');
-    if (!audioUrl) throw new Error('Нет ссылки на аудио');
-
-    const res = await fetch(audioUrl, { credentials: 'omit', signal: abort.signal });
-    if (!res.ok) throw new Error(`audio fetch ${res.status}`);
-
-    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
-    if (contentType.startsWith('video/')
-      || contentType.startsWith('text/')
-      || contentType.startsWith('application/json')
-      || contentType.startsWith('application/xml')) {
-      throw new Error(`unsupported content type: ${contentType}`);
+    if (!audioUrl) {
+      setUniState(
+        IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download',
+        'error',
+      );
+      return;
     }
 
-    const blob = await res.blob();
+    const result = await fetchUniAudioBlob(audioUrl, abort.signal, track);
+    if (result.directDownload) {
+      setUniState(
+        IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
+        'success',
+      );
+      return;
+    }
+    const blob = result.blob;
     if (!blob.size) throw new Error('empty audio response');
 
     const isHitmo = track.source === 'Hitmo' || track.sourceName === 'Hitmo'
@@ -2986,23 +3235,121 @@ async function downloadUniTrack(track, button = null) {
   }
 }
 
-async function fetchUniAudioUrl(track, signal = null, prefer = 'download') {
+function normalizeFallbackText(value) {
+  const ranking = globalThis.NoipaSearchRanking;
+  if (ranking?.norm) return ranking.norm(value);
+  return String(value || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function fallbackTitleBase(value) {
+  const ranking = globalThis.NoipaSearchRanking;
+  if (ranking?.stripVersion) return normalizeFallbackText(ranking.stripVersion(value).base);
+  return normalizeFallbackText(value).replace(/\s*[-–—]\s*(?:live|remix|version|edit|radio).*$/i, '').trim();
+}
+
+function fallbackArtistKey(value) {
+  const key = normalizeFallbackText(value);
+  if (!key || key === 'hitmo' || key === 'hitmox' || key === 'unknown') return '';
+  return key;
+}
+
+function isEquivalentFallbackTrack(requested, candidate) {
+  if (!requested || !candidate) return false;
+  const requestedTitle = fallbackTitleBase(requested.title);
+  const candidateTitle = fallbackTitleBase(candidate.title);
+  if (!requestedTitle || !candidateTitle) return false;
+  const titleMatches = requestedTitle === candidateTitle
+    || (requestedTitle.length >= 5 && candidateTitle.includes(requestedTitle));
+  if (!titleMatches) return false;
+
+  const requestedArtist = fallbackArtistKey(requested.artist);
+  const candidateArtist = fallbackArtistKey(candidate.artist);
+  if (!requestedArtist || !candidateArtist) return true;
+  return requestedArtist === candidateArtist
+    || (requestedArtist.length >= 3 && candidateArtist.includes(requestedArtist))
+    || (candidateArtist.length >= 3 && requestedArtist.includes(candidateArtist));
+}
+
+async function findUniFallbackAudioUrl(track, signal = null, prefer = 'download') {
+  const title = String(track?.title || '').trim();
+  if (!title) return null;
+  const artistRaw = String(track?.artist || '').trim();
+  const artistKey = fallbackArtistKey(artistRaw);
+  const query = `${artistKey ? `${artistRaw} ` : ''}${title}`.trim();
+
+  const settled = await Promise.allSettled([
+    searchHitmoLike(query, 1, signal, 'hitmo'),
+    searchZaycevUnified(query, 1, signal),
+  ]);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const candidates = [];
+  const seen = new Set();
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    for (const item of result.value?.items || []) {
+      if (!isEquivalentFallbackTrack(track, item)) continue;
+      const key = `${item.source || item.artist}:::${item.sourceId || item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push(item);
+    }
+  }
+
+  for (const candidate of candidates.slice(0, 6)) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    try {
+      const url = await fetchUniAudioUrl(candidate, signal, prefer, { allowHitmoXFallback: false });
+      if (!url) continue;
+      const candidateIsHitmo = candidate.source === 'Hitmo' || candidate.sourceName === 'Hitmo';
+      if (candidateIsHitmo) {
+        try {
+          const probe = await fetchWithTimeout(url, { method: 'HEAD', signal }, 6000);
+          if (!probe.ok && probe.status !== 206) continue;
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          continue;
+        }
+      }
+      return url;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+    }
+  }
+  return null;
+}
+
+async function fetchUniAudioUrl(track, signal = null, prefer = 'download', options = {}) {
   // Hitmo / HitmoX: только через Worker; прямые CDN-ссылки не проходят CORS.
+  const isHitmoXLike = track.source === 'HitmoX' || track.sourceName === 'HitmoX';
   const isHitmoLike = track.source === 'Hitmo' || track.sourceName === 'Hitmo'
-    || track.source === 'HitmoX' || track.sourceName === 'HitmoX'
-    || track.hitmoTrackId;
+    || isHitmoXLike || track.hitmoTrackId;
   if (isHitmoLike) {
+    if (isHitmoXLike) {
+      if (options.allowHitmoXFallback === false) return null;
+      // Аудиохост HitmoX (ru.hitmox.net) недоступен: ищем эквивалент в рабочих каталогах.
+      return await findUniFallbackAudioUrl(track, signal, prefer);
+    }
     const target = prefer === 'play'
       ? (track.playUrl || track.downloadUrl || '')
       : (track.downloadUrl || track.playUrl || '');
     if (!target) return null;
+    // <audio> умеет играть cross-origin без CORS; прямой CDN быстрее и не
+    // упирается в лимит ответа Worker на сетях, режущих длинные ответы.
+    if (prefer === 'play') return target;
     return `${UNI_WORKER_BASE}/hitmo-download?url=${encodeURIComponent(target)}`;
   }
   // Zaycev: используем существующий получение ссылки на скачивание
   if (track.zaycevTrackId) {
     try {
-      return await fetchZaycevDownloadUrl(track.zaycevTrackId);
+      return await fetchZaycevDownloadUrl(track.zaycevTrackId, signal);
     } catch (error) {
+      if (error?.name === 'AbortError') throw error;
       console.warn('Zaycev download URL failed:', error);
     }
   }

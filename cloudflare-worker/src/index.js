@@ -39,6 +39,7 @@ const HITMOX_TURBO_BASE_URL = 'https://translated.turbopages.org/proxy_u/ru-en.e
 const HITMOX_ALT_BASE_URL = 'https://hitmon.me';
 const HITMOX_DOWNLOAD_HOST_RE = /^cdn\d*\.?deliciousoranges\.com$/i;
 const HITMO_TIMEOUT_MS = 20000;
+const HITMO_DOWNLOAD_TIMEOUT_MS = 45000;
 // Совместимый лимит на уровне старого API удалён: источник сам возвращает
 // столько уникальных записей страницы, сколько предоставляет веб-сайт.
 // Универсальный поиск ограничивает только размер UI-стека (30 треков).
@@ -512,7 +513,7 @@ async function handleHitmoDownload(request, url) {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), HITMO_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), HITMO_DOWNLOAD_TIMEOUT_MS);
   const requestHeaders = {
     'Accept': 'audio/mpeg,audio/*;q=0.9,*/*;q=0.1',
     'Referer': `${HITMO_BASE_URL}/`,
@@ -626,7 +627,17 @@ async function handleHitmoDownload(request, url) {
       return new Response(null, { status: upstream.status, headers });
     }
 
-    return new Response(upstream.body, { status: upstream.status, headers });
+    // Читаем аудио целиком до ответа: иначе Cloudflare обрывает проксируемый
+    // поток CDN примерно после 20 КБ, и плеер/скачивание зависают.
+    const audioBuffer = await upstream.arrayBuffer();
+    const byteLength = audioBuffer.byteLength;
+    if (!byteLength) {
+      return hitmoJsonResponse({ error: 'Upstream returned empty audio' }, { status: 502 });
+    }
+    headers.set('Content-Length', String(byteLength));
+    headers.delete('Content-Encoding');
+    headers.delete('Transfer-Encoding');
+    return new Response(audioBuffer, { status: upstream.status, headers });
   } catch (error) {
     return hitmoJsonResponse(
       { error: `Hitmo proxy failed: ${error.message || 'unknown'}` },
