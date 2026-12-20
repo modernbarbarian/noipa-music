@@ -605,7 +605,11 @@ function createQuickTrackCard(track) {
   artist.className = 'quick-track-artist';
   artist.textContent = track.artist || 'Аудио';
 
-  card.append(art, play, title, artist);
+  const text = document.createElement('div');
+  text.className = 'quick-track-text';
+  text.append(title, artist);
+
+  card.append(art, text, play);
   return card;
 }
 
