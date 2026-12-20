@@ -124,6 +124,7 @@ const T = {
     youtubeAudioNothingFound: 'Ничего не найдено',
     adding: 'Добавляем {i} из {n}',
     ariaPlayTrack: 'Играть: {t}',
+    ariaPauseTrack: 'Пауза: {t}',
     ariaRemoveTrack: 'Удалить: {t}',
     uniSearching: 'Ищем по всем источникам…',
     uniLoading: 'Загружаем ещё…',
@@ -197,6 +198,7 @@ const T = {
     youtubeAudioNothingFound: 'Nothing found',
     adding: 'Adding {i} of {n}',
     ariaPlayTrack: 'Play: {t}',
+    ariaPauseTrack: 'Pause: {t}',
     ariaRemoveTrack: 'Delete: {t}',
     uniSearching: 'Searching all sources…',
     uniLoading: 'Loading more…',
@@ -582,10 +584,30 @@ function createTrackRow(track) {
 
 let libraryView = 'overview';
 
+const QUICK_PLAY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 5.6a1.2 1.2 0 0 1 1.8-1l9.1 6.4a1.2 1.2 0 0 1 0 2l-9.1 6.4a1.2 1.2 0 0 1-1.8-1z"/></svg>';
+const QUICK_PAUSE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><rect x="6.5" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.9" y="5" width="3.6" height="14" rx="1.2"/></svg>';
+
+function setQuickPlayButtonState(button, playing, title) {
+  if (!button) return;
+  button.innerHTML = playing ? QUICK_PAUSE_ICON : QUICK_PLAY_ICON;
+  button.classList.toggle('playing', playing);
+  button.setAttribute('aria-label', t(playing ? 'ariaPauseTrack' : 'ariaPlayTrack', { t: title }));
+}
+
+function updateQuickPlayButtons(playing) {
+  document.querySelectorAll('#quickSongs .quick-track').forEach((card) => {
+    const button = card.querySelector('.quick-track-play');
+    const isCurrent = card.dataset.id === state.currentId;
+    setQuickPlayButtonState(button, playing && isCurrent, card.dataset.title || '');
+  });
+}
+
 function createQuickTrackCard(track) {
   const card = document.createElement('article');
   card.className = 'quick-track';
   card.dataset.id = track.id;
+  const titleText = track.title || stripExtension(track.name) || 'Без названия';
+  card.dataset.title = titleText;
 
   const art = document.createElement('div');
   art.className = 'quick-track-art';
@@ -594,12 +616,11 @@ function createQuickTrackCard(track) {
   const play = document.createElement('button');
   play.className = 'quick-track-play';
   play.type = 'button';
-  play.setAttribute('aria-label', `Играть: ${track.title || track.name || 'Без названия'}`);
-  play.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 5.6a1.2 1.2 0 0 1 1.8-1l9.1 6.4a1.2 1.2 0 0 1 0 2l-9.1 6.4a1.2 1.2 0 0 1-1.8-1z"/></svg>';
+  setQuickPlayButtonState(play, state.currentId === track.id && !audio.paused, titleText);
 
   const title = document.createElement('div');
   title.className = 'quick-track-title';
-  title.textContent = track.title || stripExtension(track.name) || 'Без названия';
+  title.textContent = titleText;
 
   const artist = document.createElement('div');
   artist.className = 'quick-track-artist';
@@ -621,6 +642,7 @@ function renderQuickSongs() {
   tracks.forEach((track) => quickSongs.appendChild(createQuickTrackCard(track)));
   quickSongs.dataset.count = String(tracks.length);
   quickSongs.hidden = tracks.length === 0;
+  updateQuickPlayButtons(!audio.paused);
 }
 
 function setActiveTab(tabName) {
@@ -703,6 +725,7 @@ function setPlayingUI(playing) {
     button.classList.toggle('playing', playing);
     button.setAttribute('aria-label', playing ? 'Пауза' : 'Играть');
   });
+  updateQuickPlayButtons(playing);
   if ('mediaSession' in navigator) {
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
   }

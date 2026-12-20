@@ -258,6 +258,10 @@ body.np-open { overflow: hidden; }
   color: var(--text);
   background: var(--surface-2);
 }
+.quick-track-play.playing {
+  color: #fff;
+  background: var(--accent);
+}
 .quick-track-text {
   flex: 1;
   min-width: 0;
