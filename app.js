@@ -3387,15 +3387,15 @@ async function fetchUniAudioUrl(track, signal = null, prefer = 'download', optio
       ? (track.playUrl || track.downloadUrl || '')
       : (track.downloadUrl || track.playUrl || '');
     if (!target) return null;
-    // <audio> умеет играть cross-origin без CORS; прямой CDN быстрее и не
-    // упирается в лимит ответа Worker на сетях, режущих длинные ответы.
-    if (prefer === 'play') return target;
-    let base = await resolveUniWorkerBase();
-    const downloadUrl = `${base}/hitmo-download?url=${encodeURIComponent(target)}`;
-    // Если Worker по кэшированному адресу стал недоступен, пробуем другой порт.
+    const base = await resolveUniWorkerBase();
+    const workerUrl = `${base}/hitmo-download?url=${encodeURIComponent(target)}`;
+    // Для play не делаем HEAD-проверку: <audio> сам стримит, и лишний
+    // запрос на Worker только задерживает воспроизведение.
+    if (prefer === 'play') return workerUrl;
+    // Download: HEAD-проверка порта, при сбое — пере-разрешка.
     try {
-      await fetchWithTimeout(downloadUrl, { method: 'HEAD', credentials: 'omit', signal }, 4000);
-      return downloadUrl;
+      await fetchWithTimeout(workerUrl, { method: 'HEAD', credentials: 'omit', signal }, 4000);
+      return workerUrl;
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
       uniWorkerResolver().invalidate();
