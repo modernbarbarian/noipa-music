@@ -1172,6 +1172,23 @@ body.has-player .bottom-nav { bottom: 0; }
   to { transform: translateY(0); }
 }
 
+.now-playing.np-dragging {
+  animation: none;
+  transition: none;
+  will-change: transform;
+}
+
+.now-playing.np-snap-back {
+  animation: none;
+  transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.now-playing.np-closing {
+  animation: none;
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
 .np-bg {
   position: absolute;
   inset: -28%;
@@ -2245,7 +2262,9 @@ button.settings-toggle-row:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .now-playing { animation: none; }
+  .now-playing,
+  .now-playing.np-snap-back,
+  .now-playing.np-closing { animation: none; transition: none; }
   .spinner { animation: none; }
   .mini-progress span { transition: none; }
 }

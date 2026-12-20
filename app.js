@@ -927,13 +927,38 @@ function renderPlayer(track) {
 function openNowPlaying() {
   if (!state.currentId || nowPlaying.hidden === false) return;
   nowPlaying.hidden = false;
+  nowPlaying.classList.remove('np-dragging', 'np-snap-back', 'np-closing');
+  nowPlaying.style.removeProperty('transform');
   document.body.classList.add('np-open');
   updateSeekUI(audio.currentTime || 0, audio.duration);
 }
 
 function closeNowPlaying() {
+  nowPlaying.classList.remove('np-dragging', 'np-snap-back', 'np-closing');
+  nowPlaying.style.removeProperty('transform');
   nowPlaying.hidden = true;
   document.body.classList.remove('np-open');
+}
+
+function collapseNowPlayingAnimated(offsetY) {
+  const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const distance = Math.max(viewportHeight, Number(offsetY) + viewportHeight * 0.15);
+  nowPlaying.classList.remove('np-dragging', 'np-snap-back');
+  nowPlaying.classList.add('np-closing');
+  nowPlaying.style.transform = `translate3d(0, ${Math.round(distance)}px, 0)`;
+  window.setTimeout(() => {
+    closeNowPlaying();
+  }, 280);
+}
+
+function snapNowPlayingBack() {
+  nowPlaying.classList.remove('np-dragging', 'np-closing');
+  nowPlaying.classList.add('np-snap-back');
+  nowPlaying.style.transform = 'translate3d(0, 0, 0)';
+  window.setTimeout(() => {
+    nowPlaying.classList.remove('np-snap-back');
+    nowPlaying.style.removeProperty('transform');
+  }, 320);
 }
 
 /* ================= Текст песни ================= */
@@ -5174,29 +5199,54 @@ function bindEvents() {
   nowPlaying.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const target = event.target;
-    if (target.closest('.np-inline-body, .np-inline-source-wrap, .np-progress, button, input')) return;
+    if (target.closest('.np-inline-body, .np-inline-source-wrap, .np-progress, .np-art, .np-art-wrap, button, input')) return;
     const rect = nowPlaying.getBoundingClientRect();
     if (event.clientY - rect.top > Math.max(180, rect.height * 0.28)) return;
-    npSwipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    npSwipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId, offsetY: 0, valid: true };
+    try { nowPlaying.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
   }, { passive: true });
   nowPlaying.addEventListener('pointermove', (event) => {
-    if (!npSwipeStart || event.pointerId !== npSwipeStart.id) return;
+    if (!npSwipeStart || event.pointerId !== npSwipeStart.id || !npSwipeStart.valid) return;
     const dy = event.clientY - npSwipeStart.y;
     const dx = event.clientX - npSwipeStart.x;
-    if (dy > 80 && dy > Math.abs(dx) * 1.25) {
-      npSwipeStart.triggered = true;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 0.8) {
+      npSwipeStart.valid = false;
+      snapNowPlayingBack();
+      return;
     }
-  }, { passive: true });
+    if (dy < 4) return;
+    event.preventDefault();
+    npSwipeStart.offsetY = Math.max(0, dy);
+    nowPlaying.classList.remove('np-snap-back', 'np-closing');
+    nowPlaying.classList.add('np-dragging');
+    nowPlaying.style.transform = `translate3d(0, ${Math.round(dy)}px, 0)`;
+
+    const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    if (dy >= viewportHeight * 0.8) npSwipeStart.thresholdReached = true;
+  }, { passive: false });
   nowPlaying.addEventListener('pointerup', (event) => {
     if (!npSwipeStart || event.pointerId !== npSwipeStart.id) return;
     const dy = event.clientY - npSwipeStart.y;
     const dx = event.clientX - npSwipeStart.x;
-    const rect = nowPlaying.getBoundingClientRect();
-    const longEnough = dy >= Math.max(150, rect.height * 0.22);
-    if (npSwipeStart.triggered && longEnough && dy > Math.abs(dx) * 1.35) closeNowPlaying();
+    const offsetY = Math.max(0, dy);
+    const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const reachedBottom = offsetY >= viewportHeight * 0.8 || npSwipeStart.thresholdReached;
+    if (npSwipeStart.valid && offsetY > 80 && Math.abs(dy) > Math.abs(dx) * 1.25 && reachedBottom) {
+      collapseNowPlayingAnimated(offsetY);
+    } else if (npSwipeStart.valid && offsetY > 4) {
+      snapNowPlayingBack();
+    }
     npSwipeStart = null;
   }, { passive: true });
-  nowPlaying.addEventListener('pointercancel', () => { npSwipeStart = null; }, { passive: true });
+  nowPlaying.addEventListener('pointercancel', () => {
+    npSwipeStart = null;
+    snapNowPlayingBack();
+  }, { passive: true });
+  nowPlaying.addEventListener('lostpointercapture', () => {
+    if (!npSwipeStart) return;
+    npSwipeStart = null;
+    snapNowPlayingBack();
+  }, { passive: true });
 
   searchInput.addEventListener('input', () => {
     state.filter = searchInput.value;
