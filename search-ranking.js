@@ -12,7 +12,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
 
   const TIER_ORDER = { exact: 0, related: 1, similar: 2 };
 
@@ -225,7 +225,10 @@
       return { tier: 'similar', score: 100 + Math.round(200 * similarity) };
     }
 
-    return { tier: null, score: 0 };
+    // Не выбрасываем непохожие строки источника: они уходят в конец секции
+    // «Похожие» с минимальным весом и не мешают точным совпадениям.
+    // Иначе выдача Zaycev по запросу вроде «Linkin Park» оставалась пустой.
+    return { tier: 'similar', score: 10 + Math.round(20 * coverage) };
   }
 
   function groupArtists(items, query, options) {

@@ -1,13 +1,14 @@
 /* Кэш оболочки приложения. Музыка хранится отдельно — в IndexedDB,
    поэтому service worker её не кэширует.
    После изменения файлов поднимите версию, иначе iPhone покажет старую. */
-const CACHE = 'music-player-v54';
+const CACHE = 'music-player-v55';
 
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './search-ranking.js',
+  './worker-transport.js',
   './app.js',
   './manifest.webmanifest',
   './icons/icon-180.png',
@@ -37,29 +38,38 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function networkFirst(request, fallbackUrl) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request, { cache: 'no-store' });
+    if (response && response.ok && response.type === 'basic') {
+      cache.put(request, response.clone()).catch(() => {});
+    }
+    return response;
+  } catch (error) {
+    const cached = await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    if (fallbackUrl) {
+      const fallback = await cache.match(fallbackUrl);
+      if (fallback) return fallback;
+    }
+    throw error;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
 
-  // Blob URL воспроизведения не кэшируем
-  if (!request.url.startsWith('http')) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
+  // Свежая оболочка сети всегда важнее старого кэша: иначе после релиза
+  // HTML и app.js могут разойтись и поиск падает на отсутствующих функциях.
+  if (request.mode === 'navigate' || request.destination === 'document') {
+    event.respondWith(networkFirst(request, './index.html'));
+    return;
+  }
 
-      return fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => {
-          if (request.mode === 'navigate') return caches.match('./index.html');
-          return Response.error();
-        });
-    })
-  );
+  event.respondWith(networkFirst(request));
 });

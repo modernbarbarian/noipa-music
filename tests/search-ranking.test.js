@@ -77,7 +77,8 @@ test('scoreCandidate finds related tracks by all query tokens', () => {
   assert.ok(related.score >= 700 && related.score < 800);
 
   const unrelated = R.scoreCandidate(track({ artist: 'Ария', title: 'Беспечный ангел' }), q);
-  assert.equal(unrelated.tier, null);
+  assert.equal(unrelated.tier, 'similar');
+  assert.ok(unrelated.score < 100);
 });
 
 test('scoreCandidate puts fuzzy matches into similar only', () => {
@@ -102,15 +103,28 @@ test('rankCandidates orders exact before related before similar', () => {
   assert.deepEqual(result.tiers, { exact: 2, related: 1, similar: 1 });
 });
 
-test('rankCandidates drops below-threshold noise and seen keys', () => {
-  const q = R.analyzeQuery('кино');
+test('rankCandidates keeps unmatched source rows at the tail and drops seen keys', () => {
+  const q = R.analyzeQuery('linkin park');
   const items = [
-    track({ artist: 'Кино', title: 'Пачка сигарет' }),
-    track({ artist: 'Someone', title: 'Completely different song' }),
+    track({ artist: 'Linkin Park', title: 'Numb', id: 'exact' }),
+    track({ artist: 'Unknown Artist', title: 'Совсем другая песня', id: 'noise' }),
   ];
-  const seen = new Set([R.uniKey('Кино', 'Пачка сигарет')]);
-  const result = R.rankCandidates(items, q, { seen });
-  assert.equal(result.items.length, 0);
+  const result = R.rankCandidates(items, q, { seen: new Set([R.uniKey('Linkin Park', 'Numb')]) });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].id, 'noise');
+  assert.equal(result.items[0].tier, 'similar');
+  assert.ok(result.items[0].score < 100);
+});
+
+test('rankCandidates adds all Zaycev rows so a query can never be empty', () => {
+  const q = R.analyzeQuery('linkin park');
+  const items = Array.from({ length: 20 }, (_, i) => track({
+    artist: `Исполнитель ${i}`,
+    title: `Песня ${i}`,
+  }));
+  const result = R.rankCandidates(items, q);
+  assert.equal(result.items.length, 20);
+  assert.deepEqual(result.tiers, { exact: 0, related: 0, similar: 20 });
 });
 
 test('rankCandidates dedupes by uniKey preferring Hitmo then quality', () => {

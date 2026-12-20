@@ -2051,6 +2051,38 @@ const UNI_STATE = {
 
 // Тот же Cloudflare Worker, что проксирует YouTube-аудио для Video→MP3.
 const UNI_WORKER_BASE = String(YOUTUBE_API_BASES[0] || '').replace(/\/+$/, '');
+// На части сетей workers.dev на 443 недоступен, но альтернативные HTTPS-порты
+// Cloudflare (8443/2053/2083/2087/2096) отвечают тем же Worker'ом.
+const UNI_WORKER_PORTS = [null, 8443, 2053, 2083, 2087, 2096];
+const UNI_WORKER_PROBE_TIMEOUT_MS = 3500;
+const UNI_WORKER_BASE_TTL_MS = 5 * 60 * 1000;
+let UNI_WORKER_RESOLVER = null;
+
+function uniWorkerResolver() {
+  if (UNI_WORKER_RESOLVER) return UNI_WORKER_RESOLVER;
+  const transport = globalThis.NoipaWorkerTransport;
+  UNI_WORKER_RESOLVER = transport && typeof transport.createResolver === 'function'
+    ? transport.createResolver({
+      origin: UNI_WORKER_BASE,
+      ports: UNI_WORKER_PORTS,
+      timeoutMs: UNI_WORKER_PROBE_TIMEOUT_MS,
+      ttlMs: UNI_WORKER_BASE_TTL_MS,
+    })
+    : {
+      resolve: async () => UNI_WORKER_BASE,
+      invalidate() {},
+      bases: () => [UNI_WORKER_BASE],
+    };
+  return UNI_WORKER_RESOLVER;
+}
+
+async function resolveUniWorkerBase(force = false) {
+  try {
+    return await uniWorkerResolver().resolve(force);
+  } catch {
+    return UNI_WORKER_BASE;
+  }
+}
 
 // Таймауты на источник: медленный сайт не должен задерживать всю пачку.
 const UNI_TIMEOUT_JSON_MS = 8000;
@@ -2345,12 +2377,21 @@ async function searchHitmoLike(query, page, signal, source = 'hitmo') {
   const trimmed = String(query || '').trim();
   if (!trimmed) return { items: [], hasMore: false };
 
+  const searchPath = `/hitmo-search?q=${encodeURIComponent(trimmed)}&source=${source}&page=${Math.max(1, Number(page) || 1)}`;
+  const requestOptions = { headers: { Accept: 'application/json' }, credentials: 'omit', signal };
+
   try {
-    const res = await fetchWithTimeout(
-      `${UNI_WORKER_BASE}/hitmo-search?q=${encodeURIComponent(trimmed)}&source=${source}&page=${Math.max(1, Number(page) || 1)}`,
-      { headers: { Accept: 'application/json' }, credentials: 'omit', signal },
-      UNI_TIMEOUT_JSON_MS,
-    );
+    let base = await resolveUniWorkerBase();
+    let res;
+    try {
+      res = await fetchWithTimeout(`${base}${searchPath}`, requestOptions, UNI_TIMEOUT_JSON_MS);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      uniWorkerResolver().invalidate();
+      const retryBase = await resolveUniWorkerBase(true);
+      if (!retryBase || retryBase === base) throw error;
+      res = await fetchWithTimeout(`${retryBase}${searchPath}`, requestOptions, UNI_TIMEOUT_JSON_MS);
+    }
     if (!res.ok) throw new Error(`Hitmo proxy HTTP ${res.status}`);
     const data = await res.json();
     if (!Array.isArray(data.tracks)) throw new Error('Hitmo proxy: no tracks array');
@@ -2997,9 +3038,16 @@ async function playUniTrack(track) {
 /* ---------- Скачивание наилучшего качества ---------- */
 
 function isHitmoWorkerAudioUrl(url) {
-  return Boolean(UNI_WORKER_BASE)
-    && typeof url === 'string'
-    && url.startsWith(`${UNI_WORKER_BASE}/hitmo-download?`);
+  if (!UNI_WORKER_BASE || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url);
+    const worker = new URL(UNI_WORKER_BASE);
+    return parsed.protocol === 'https:'
+      && parsed.hostname === worker.hostname
+      && parsed.pathname === '/hitmo-download';
+  } catch {
+    return false;
+  }
 }
 
 function directHitmoAudioUrl(track) {
@@ -3342,7 +3390,18 @@ async function fetchUniAudioUrl(track, signal = null, prefer = 'download', optio
     // <audio> умеет играть cross-origin без CORS; прямой CDN быстрее и не
     // упирается в лимит ответа Worker на сетях, режущих длинные ответы.
     if (prefer === 'play') return target;
-    return `${UNI_WORKER_BASE}/hitmo-download?url=${encodeURIComponent(target)}`;
+    let base = await resolveUniWorkerBase();
+    const downloadUrl = `${base}/hitmo-download?url=${encodeURIComponent(target)}`;
+    // Если Worker по кэшированному адресу стал недоступен, пробуем другой порт.
+    try {
+      await fetchWithTimeout(downloadUrl, { method: 'HEAD', credentials: 'omit', signal }, 4000);
+      return downloadUrl;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      uniWorkerResolver().invalidate();
+      const retryBase = await resolveUniWorkerBase(true);
+      return `${retryBase || base}/hitmo-download?url=${encodeURIComponent(target)}`;
+    }
   }
   // Zaycev: используем существующий получение ссылки на скачивание
   if (track.zaycevTrackId) {
@@ -3624,8 +3683,16 @@ function bindEvents() {
   setActiveTab('library');
 
   if ('serviceWorker' in navigator) {
+    const swWasControlled = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!swWasControlled || swReloading) return;
+      swReloading = true;
+      window.location.reload();
+    });
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js', { scope: './' })
+        .then((registration) => registration.update())
         .catch((error) => console.error('Не удалось зарегистрировать service worker', error));
     });
   }
