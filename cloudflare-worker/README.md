@@ -60,6 +60,31 @@ const YOUTUBE_API_BASES = [
 6. Noipa Music конвертирует в MP3 через `NoipaVideoToMp3Plugin` (FFmpeg WASM)
 7. MP3 кладётся в IndexedDB
 
+## Обложки треков
+
+Для поиска обложек Worker принимает:
+
+```text
+GET /cover?source=deezer&q=<query>
+GET /cover?source=netease&track_name=<title>&artist_name=<artist>
+GET /cover?source=musicbrainz&title=<title>&artist=<artist>
+```
+
+Источники и ответ:
+
+- `deezer` — candidates из Deezer Search API;
+- `netease` — candidates из NetEase Cloud Search; `http://` в URL обложки заменяется на `https://`;
+- `musicbrainz` — release groups из MusicBrainz с проверкой фронт-обложки через Cover Art Archive;
+- неизвестный source или пустой query → `400` с `candidates: []`;
+- сбой upstream → `502` с `candidates: []`;
+- все JSON-ответы имеют `Access-Control-Allow-Origin: *`.
+
+Пример:
+
+```bash
+curl "https://noipa-audio-proxy.tuktarev99danil.workers.dev/cover?source=netease&track_name=%D0%9D%D0%B5%D0%B1%D0%BE%20%D1%82%D0%B5%D0%B1%D1%8F%20%D0%BD%D0%B0%D0%B9%D0%B4%D1%91%D1%82&artist_name=%D0%90%D1%80%D0%B8%D1%8F"
+```
+
 ## Локальный тест
 
 ```bash

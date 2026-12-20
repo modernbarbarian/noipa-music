@@ -134,6 +134,14 @@
               <button class="theme-segment" type="button" role="radio" aria-checked="false" data-theme-choice="dark">Ночная</button>
               <button class="theme-segment" type="button" role="radio" aria-checked="true" data-theme-choice="auto">Автоматическая</button>
             </div>
+            <button class="settings-row" id="iconSettingBtn" type="button">
+              <span class="settings-icon settings-icon-preview" id="iconSettingPreview" aria-hidden="true"></span>
+              <span class="settings-text">
+                <span class="settings-label">Выбор иконки</span>
+                <span class="settings-sub" id="iconStatus">Классическая</span>
+              </span>
+              <svg class="settings-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
           </div>
         </div>
 
@@ -159,13 +167,86 @@
         </div>
 
         <div class="settings-group">
+          <h2 class="settings-group-title">Тексты песен</h2>
+          <div class="settings-card">
+            <button class="settings-row" id="lyricsSourcesBtn" type="button">
+              <span class="settings-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 6h14"/>
+                  <path d="M5 10.5h10"/>
+                  <path d="M5 15h14"/>
+                  <path d="M5 19.5h8"/>
+                </svg>
+              </span>
+              <span class="settings-text">
+                <span class="settings-label">Источники текстов</span>
+                <span class="settings-sub" id="lyricsSourcesStatus">LRCLIB, NetEase</span>
+              </span>
+              <svg class="settings-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+            <button class="settings-row cover-art-fetch-row" id="lyricsFetchBtn" type="button">
+              <span class="settings-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10M8.5 9.5 12 13l3.5-3.5"/><path d="M5 17v1.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
+              </span>
+              <span class="settings-text">
+                <span class="settings-label">Загрузить тексты песен</span>
+                <span class="settings-sub" id="lyricsFetchStatus">Для офлайн-доступа в медиатеке</span>
+              </span>
+              <span class="settings-action" aria-hidden="true">Загрузить</span>
+            </button>
+            <button class="settings-row settings-toggle-row" id="lyricsAutoLoadRow" type="button" role="switch" aria-checked="false">
+              <span class="settings-text">
+                <span class="settings-label">Загружать автоматически для новых песен</span>
+                <span class="settings-sub">Тексты сохраняются для офлайн-доступа</span>
+              </span>
+              <span class="settings-toggle" aria-hidden="true"><span></span></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h2 class="settings-group-title">Обложки</h2>
+          <div class="settings-card">
+            <button class="settings-row" id="coverArtBtn" type="button">
+              <span class="settings-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M7.5 16.5 10.5 11l3 3.5 3.5-5"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>
+              </span>
+              <span class="settings-text">
+                <span class="settings-label">Источники обложек</span>
+                <span class="settings-sub" id="coverArtStatus">iTunes</span>
+              </span>
+              <svg class="settings-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+            <button class="settings-row cover-art-fetch-row" id="coverArtFetchBtn" type="button">
+              <span class="settings-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10M8.5 9.5 12 13l3.5-3.5"/><path d="M5 17v1.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
+              </span>
+              <span class="settings-text">
+                <span class="settings-label">Загрузить все обложки</span>
+                <span class="settings-sub" id="coverArtFetchStatus">Обложки без картинки</span>
+              </span>
+              <span class="settings-action" aria-hidden="true">Загрузить</span>
+            </button>
+            <button class="settings-row settings-toggle-row" id="coverAutoLoadRow" type="button" role="switch" aria-checked="false">
+              <span class="settings-text">
+                <span class="settings-label">Загружать автоматически для новых песен</span>
+                <span class="settings-sub">Искать обложку сразу после добавления трека</span>
+              </span>
+              <span class="settings-toggle" aria-hidden="true"><span></span></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group">
           <h2 class="settings-group-title">Приложение</h2>
           <div class="settings-card">
-            <button class="settings-row" id="iconSettingBtn" type="button">
-              <span class="settings-icon settings-icon-preview" id="iconSettingPreview" aria-hidden="true"></span>
+            <button class="settings-row" id="cacheSettingBtn" type="button">
+              <span class="settings-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.35 3 7.5 3s7.5-1.3 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.7 3.35 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+              </span>
               <span class="settings-text">
-                <span class="settings-label">Выбор иконки</span>
-                <span class="settings-sub" id="iconStatus">Классическая</span>
+                <span class="settings-label">Кэш</span>
+                <span class="settings-sub" id="cacheSettingStatus">Без медиатеки</span>
               </span>
               <svg class="settings-chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
             </button>
@@ -256,27 +337,57 @@
       </button>
     </div>
 
-    <div class="np-art-wrap">
-      <div class="np-art" id="npArt" aria-hidden="true"></div>
+    <div class="np-art-wrap" id="npArtWrap">
+      <button class="np-art" id="npArt" type="button" aria-label="Выбрать обложку">
+        <span class="np-art-picker" id="npArtPicker" hidden>
+          <span class="np-art-picker-head">
+            <span class="np-art-picker-title">Источник обложки</span>
+            <span class="np-art-picker-status" id="npArtPickerStatus"></span>
+          </span>
+          <span class="np-art-picker-list" id="npArtPickerList"></span>
+        </span>
+      </button>
+      <div class="np-inline-lyrics" id="npInlineLyrics" hidden aria-label="Текст песни">
+        <div class="np-inline-source-wrap">
+          <button class="np-inline-source" id="npInlineSource" type="button" aria-label="Выбрать источник текста" hidden></button>
+          <div class="np-inline-source-picker" id="npInlineSourcePicker" hidden>
+            <div class="np-inline-source-picker-head">
+              <span>Источник текста</span>
+            </div>
+            <div class="np-inline-source-picker-list" id="npInlineSourcePickerList"></div>
+          </div>
+        </div>
+        <div class="np-inline-body" id="npInlineBody" aria-live="polite"></div>
+      </div>
     </div>
 
     <div class="np-info">
       <h2 class="np-title" id="npTitle">—</h2>
       <p class="np-artist" id="npArtist"></p>
-      <button class="np-ctrl np-info-delete" id="npDelete" type="button" aria-label="Скачать">
-        <svg class="np-icon-download" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3v12"/>
-          <path d="m7 10 5 5 5-5"/>
-          <path d="M5 21h14"/>
-        </svg>
-        <svg class="np-icon-trash" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:none">
-          <path d="M3 6h18"/>
-          <path d="M8 6V4h8v2"/>
-          <path d="M19 6l-1 14H6L5 6"/>
-          <path d="M10 11v6"/>
-          <path d="M14 11v6"/>
-        </svg>
-      </button>
+      <div class="np-info-actions">
+        <button class="np-ctrl np-info-lyrics" id="npLyrics" type="button" aria-label="Текст песни" title="Текст песни">
+          <svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 6h14"/>
+            <path d="M5 10.5h10"/>
+            <path d="M5 15h14"/>
+            <path d="M5 19.5h8"/>
+          </svg>
+        </button>
+        <button class="np-ctrl np-info-delete" id="npDelete" type="button" aria-label="Скачать">
+          <svg class="np-icon-download" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M5 21h14"/>
+          </svg>
+          <svg class="np-icon-trash" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4h8v2"/>
+            <path d="M19 6l-1 14H6L5 6"/>
+            <path d="M10 11v6"/>
+            <path d="M14 11v6"/>
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="np-progress">
@@ -356,6 +467,8 @@
       <button class="primary-btn" id="uniGo" type="button">Искать</button>
     </div>
 
+    <div class="uni-history" id="uniHistory" aria-label="История запросов"></div>
+
     <div class="zaycev-state" id="uniState" hidden></div>
 
     <ul class="zaycev-list" id="uniList"></ul>
@@ -431,6 +544,26 @@
     </div>
   </section>
 
+  <section class="lyrics-sheet" id="lyricsSheet" hidden aria-label="Текст песни">
+    <div class="lyrics-top">
+      <button class="np-close" id="lyricsClose" type="button" aria-label="Закрыть текст песни">
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 9l7 7 7-7"/>
+        </svg>
+      </button>
+      <div class="lyrics-heading">
+        <span class="lyrics-heading-title">Текст песни</span>
+        <span class="lyrics-heading-source" id="lyricsSource"></span>
+      </div>
+      <span class="lyrics-top-spacer" aria-hidden="true"></span>
+    </div>
+    <div class="lyrics-track">
+      <div class="lyrics-track-title" id="lyricsTrackTitle">—</div>
+      <div class="lyrics-track-artist" id="lyricsTrackArtist"></div>
+    </div>
+    <div class="lyrics-body" id="lyricsBody" aria-live="polite"></div>
+  </section>
+
   <section class="zaycev-sheet settings-sheet" id="iconSheet" hidden aria-label="Выбор иконки">
     <div class="zaycev-sheet-header">
       <div>
@@ -445,6 +578,39 @@
     </div>
     <p class="settings-sheet-note">На iPhone иконка закрепляется при добавлении на экран «Домой». После смены удалите старую иконку и добавьте приложение снова.</p>
     <div class="icon-grid" id="iconGrid" role="radiogroup" aria-label="Варианты иконки"></div>
+  </section>
+
+  <section class="zaycev-sheet settings-sheet" id="cacheSheet" hidden aria-label="Кэш">
+    <div class="zaycev-sheet-header">
+      <div>
+        <h2>Кэш</h2>
+        <p class="settings-sheet-subtitle">Данные приложения без медиатеки</p>
+      </div>
+      <button class="zaycev-close" id="cacheSheetClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </div>
+    <div class="settings-card cache-total-card">
+      <div class="cache-total-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.35 3 7.5 3s7.5-1.3 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.7 3.35 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+      </div>
+      <div class="settings-text"><span class="settings-label">Всего кэша</span><span class="settings-sub">Без аудио и записей медиатеки</span></div>
+      <strong class="cache-total-size" id="cacheTotalSize">—</strong>
+    </div>
+    <div class="settings-card cache-actions-card">
+      <button class="settings-row cache-action-row" id="clearCoverCacheBtn" type="button">
+        <span class="settings-text"><span class="settings-label">Удалить загруженные обложки</span><span class="settings-sub">Занимают <b id="coverCacheSize">—</b></span></span>
+        <span class="settings-action danger" aria-hidden="true">Удалить</span>
+      </button>
+      <button class="settings-row cache-action-row" id="clearLyricsCacheBtn" type="button">
+        <span class="settings-text"><span class="settings-label">Удалить тексты песен</span><span class="settings-sub">Занимают <b id="lyricsCacheSize">—</b></span></span>
+        <span class="settings-action danger" aria-hidden="true">Удалить</span>
+      </button>
+      <button class="settings-row cache-action-row" id="clearLibraryBtn" type="button">
+        <span class="settings-text"><span class="settings-label">Удалить медиатеку</span><span class="settings-sub">Аудио и записи: <b id="libraryCacheSize">—</b></span></span>
+        <span class="settings-action danger" aria-hidden="true">Удалить</span>
+      </button>
+    </div>
   </section>
 
   <section class="zaycev-sheet settings-sheet" id="aboutSheet" hidden aria-label="О приложении">
@@ -474,6 +640,120 @@
     </div>
   </section>
 
+  <section class="zaycev-sheet settings-sheet" id="lyricsSourcesSheet" hidden aria-label="Источники текстов песен">
+    <div class="zaycev-sheet-header">
+      <div>
+        <h2>Источники текстов</h2>
+        <p class="settings-sheet-subtitle">Открытые базы синхронизированных текстов</p>
+      </div>
+      <button class="zaycev-close" id="lyricsSourcesClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
+    </div>
+    <p class="settings-sheet-note">Приложение ищет текст в выбранных источниках. Если доступны несколько вариантов, выбирается наиболее подходящий по названию, исполнителю и длительности; синхронизированный текст имеет приоритет.</p>
+    <div class="settings-card lyrics-source-list" role="group" aria-label="Источники текстов песен">
+      <button class="settings-row lyrics-source-row" type="button" data-lyrics-source="lrclib" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">LRCLIB</span>
+          <span class="settings-sub">Открытая база синхронизированных и обычных текстов: англоязычные и русские песни</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+      <button class="settings-row lyrics-source-row" type="button" data-lyrics-source="netease" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">NetEase Cloud Music</span>
+          <span class="settings-sub">Большой каталог синхронизированных текстов, в том числе к англоязычным и русским песням</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+    </div>
+    <p class="settings-note">Нужен хотя бы один источник. Текст загружается при открытии кнопки «Текст песни» и не сохраняется в медиатеке.</p>
+  </section>
+
+  <section class="zaycev-sheet settings-sheet" id="coverArtSheet" hidden aria-label="Источники обложек">
+    <div class="zaycev-sheet-header">
+      <div>
+        <h2>Источники обложек</h2>
+        <p class="settings-sheet-subtitle">Обложки ищутся в открытых базах при добавлении или по запросу</p>
+      </div>
+      <button class="zaycev-close" id="coverArtClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="settings-sheet-note">Обложка загружается в фоновом режиме при первом открытии трека. Если обложка уже найдена, повторный поиск не выполняется.</p>
+    <div class="settings-card lyrics-source-list" role="group" aria-label="Источники обложек">
+      <button class="settings-row lyrics-source-row" type="button" data-cover-source="itunes" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">iTunes</span>
+          <span class="settings-sub">Каталог Apple Music — англоязычные и русскоязычные альбомы</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+      <button class="settings-row lyrics-source-row" type="button" data-cover-source="netease" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">NetEase Cloud Music</span>
+          <span class="settings-sub">Открытый каталог песен — особенно полезен для русскоязычных треков</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+      <button class="settings-row lyrics-source-row" type="button" data-cover-source="deezer" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">Deezer</span>
+          <span class="settings-sub">Открытый каталог альбомов и синглов для англо- и русскоязычной музыки</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+      <button class="settings-row lyrics-source-row" type="button" data-cover-source="musicbrainz" role="checkbox" aria-checked="true">
+        <span class="settings-text">
+          <span class="settings-label">MusicBrainz / Cover Art Archive</span>
+          <span class="settings-sub">Проверенные обложки из открытого релизного архива</span>
+        </span>
+        <span class="lyrics-source-check" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>
+        </span>
+      </button>
+    </div>
+    <p class="settings-note">Источники обложек открытые и не требуют ключа или аккаунта. Поиск идёт по включённым источникам в указанном порядке.</p>
+  </section>
+
+  <section class="rename-track-view" id="renameTrackSheet" hidden role="dialog" aria-modal="true" aria-label="Переименовать песню">
+    <div class="rename-track-bg" aria-hidden="true"></div>
+    <div class="rename-track-scrim" aria-hidden="true"></div>
+    <div class="rename-track-top">
+      <button class="np-close" id="renameTrackClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg>
+      </button>
+    </div>
+    <div class="rename-track-content">
+      <div class="rename-track-heading">
+        <h2>Переименовать песню</h2>
+        <p>Название в медиатеке</p>
+      </div>
+      <form class="rename-track-form" id="renameTrackForm">
+        <label class="settings-label" for="renameTrackInput">Название песни</label>
+        <input class="rename-track-input" id="renameTrackInput" type="text" maxlength="180" autocomplete="off">
+        <label class="settings-label" for="renameTrackArtistInput">Исполнитель</label>
+        <input class="rename-track-input" id="renameTrackArtistInput" type="text" maxlength="180" autocomplete="off">
+        <div class="rename-track-actions">
+          <button class="settings-mini-btn" id="renameTrackCancel" type="button">Отмена</button>
+          <button class="settings-mini-btn danger" id="renameTrackSave" type="submit">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
   <input id="folderInput" type="file" webkitdirectory multiple hidden
          accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.aiff,.aif,.caf,.m4b">
   <input id="fileInput" type="file" multiple hidden
@@ -482,6 +762,7 @@
 
   <script src="./search-ranking.js" defer></script>
   <script src="./worker-transport.js" defer></script>
+  <script src="./lyrics.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./plugins/video-to-mp3/plugin.js" defer></script>
 </body>

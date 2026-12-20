@@ -738,6 +738,335 @@ async function fetchJsonWithFallback(urls, options = {}) {
   return await response.json();
 }
 
+// ---------- Lyrics proxy (LRCLIB + NetEase Cloud Music) ----------
+
+const LYRICS_TIMEOUT_MS = 7000;
+const LRCLIB_USER_AGENT = 'NoipaMusic/1.1 (https://github.com/modernbarbarian/noipa-music)';
+
+function lyricsError(message, status = 502) {
+  return jsonResponse({ error: message, candidates: [] }, { status });
+}
+
+function trimLyricsParam(value, maxLength = 200) {
+  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = LYRICS_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleLrclibLyrics(url) {
+  const trackName = trimLyricsParam(url.searchParams.get('track_name'));
+  const artistName = trimLyricsParam(url.searchParams.get('artist_name'));
+  const q = trimLyricsParam(url.searchParams.get('q'));
+  if (!q && !trackName) return lyricsError('q or track_name parameter required', 400);
+
+  const api = new URL('https://lrclib.net/api/search');
+  if (trackName) api.searchParams.set('track_name', trackName);
+  if (trackName && artistName) api.searchParams.set('artist_name', artistName);
+  if (!trackName && q) api.searchParams.set('q', q);
+  if (!trackName && !artistName && !q) return lyricsError('q parameter required', 400);
+
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(api.toString(), {
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': LRCLIB_USER_AGENT,
+      },
+    });
+  } catch (error) {
+    return lyricsError(`LRCLIB failed: ${error.message || 'unknown'}`);
+  }
+
+  const list = Array.isArray(data) ? data : [];
+  const candidates = list.slice(0, 4).map((item) => {
+    const syncedLyrics = typeof item.syncedLyrics === 'string' ? item.syncedLyrics.slice(0, 14000) : '';
+    const plainLyrics = syncedLyrics
+      ? ''
+      : (typeof item.plainLyrics === 'string' ? item.plainLyrics.slice(0, 14000) : '');
+    return {
+      source: 'lrclib',
+      id: item.id != null ? String(item.id) : '',
+      title: String(item.trackName || item.track_name || '').trim(),
+      artist: String(item.artistName || item.artist_name || '').trim(),
+      album: String(item.albumName || item.album_name || '').trim(),
+      duration: Number(item.duration) || 0,
+      syncedLyrics,
+      plainLyrics,
+      instrumental: item.instrumental === true,
+    };
+  }).filter((item) => item.title);
+
+  return jsonResponse({ source: 'lrclib', candidates });
+}
+
+function mapNeteaseSong(song) {
+  if (!song || typeof song !== 'object') return null;
+  const artists = Array.isArray(song.artists) && song.artists.length
+    ? song.artists
+    : (Array.isArray(song.ar) ? song.ar : []);
+  const album = song.album || song.al || {};
+  const title = String(song.name || '').trim();
+  if (!title) return null;
+  return {
+    source: 'netease',
+    id: String(song.id != null ? song.id : ''),
+    title,
+    artist: artists.map((item) => String((item && item.name) || '').trim()).filter(Boolean).join(', '),
+    album: String(album.name || '').trim(),
+    duration: Math.round((Number(song.duration ?? song.dt) || 0) / 1000),
+  };
+}
+
+async function handleNeteaseLyrics(url) {
+  const trackName = trimLyricsParam(url.searchParams.get('track_name'));
+  const artistName = trimLyricsParam(url.searchParams.get('artist_name'));
+  const q = trimLyricsParam(url.searchParams.get('q')) || [trackName, artistName].filter(Boolean).join(' ');
+  if (!q) return lyricsError('q parameter required', 400);
+
+  const searchUrl = `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&limit=5&offset=0`;
+  let searchData;
+  try {
+    searchData = await fetchJsonWithTimeout(searchUrl, {
+      headers: {
+        'Accept': 'application/json',
+        'Referer': 'https://music.163.com/',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      },
+    });
+  } catch (error) {
+    return lyricsError(`NetEase search failed: ${error.message || 'unknown'}`);
+  }
+
+  const songs = (searchData && searchData.result && Array.isArray(searchData.result.songs))
+    ? searchData.result.songs.slice(0, 5).map(mapNeteaseSong).filter(Boolean)
+    : [];
+
+  const candidates = await Promise.all(songs.map(async (song) => {
+    try {
+      const lyricUrl = `https://music.163.com/api/song/lyric?id=${encodeURIComponent(song.id)}&lv=1&kv=1&tv=-1`;
+      const lyricData = await fetchJsonWithTimeout(lyricUrl, {
+        headers: {
+          'Accept': 'application/json',
+          'Referer': 'https://music.163.com/',
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        },
+      });
+      return {
+        ...song,
+        syncedLyrics: String((lyricData && lyricData.lrc && lyricData.lrc.lyric) || '').slice(0, 14000),
+        plainLyrics: '',
+        instrumental: false,
+      };
+    } catch (error) {
+      return null;
+    }
+  }));
+
+  return jsonResponse({
+    source: 'netease',
+    candidates: candidates.filter((item) => item && (item.syncedLyrics || item.title)),
+  });
+}
+
+async function handleLyrics(url) {
+  const source = String(url.searchParams.get('source') || 'lrclib').trim().toLowerCase();
+  if (source === 'lrclib') return handleLrclibLyrics(url);
+  if (source === 'netease') return handleNeteaseLyrics(url);
+  return lyricsError('unknown lyrics source', 400);
+}
+
+// ---------- Cover-art proxy (Deezer + NetEase + MusicBrainz) ----------
+
+const COVER_TIMEOUT_MS = 7000;
+
+function coverError(message, status = 502) {
+  return jsonResponse({ error: message, candidates: [] }, { status });
+}
+
+function trimCoverParam(value, maxLength = 200) {
+  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function httpsCoverUrl(value) {
+  const url = String(value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('http://')) return `https://${url.slice(7)}`;
+  return url.startsWith('https://') ? url : '';
+}
+
+async function handleDeezerCover(url) {
+  const q = trimCoverParam(url.searchParams.get('q') || [
+    url.searchParams.get('track_name'),
+    url.searchParams.get('artist_name'),
+  ].filter(Boolean).join(' '));
+  if (!q) return coverError('q parameter required', 400);
+
+  const api = new URL('https://api.deezer.com/search');
+  api.searchParams.set('q', q);
+  api.searchParams.set('limit', '5');
+
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(api.toString(), {
+      headers: { 'Accept': 'application/json' },
+    }, COVER_TIMEOUT_MS);
+  } catch (error) {
+    return coverError(`Deezer failed: ${error.message || 'unknown'}`);
+  }
+
+  const candidates = (Array.isArray(data && data.data) ? data.data : []).slice(0, 5).map((item) => {
+    const album = item.album || {};
+    return {
+      source: 'deezer',
+      id: String(item.id != null ? item.id : ''),
+      title: String(item.title || '').trim(),
+      artist: String((item.artist && item.artist.name) || '').trim(),
+      album: String(album.title || '').trim(),
+      duration: Number(item.duration) || 0,
+      image: httpsCoverUrl(album.cover_xl || album.cover_big || album.cover_medium || album.cover),
+    };
+  }).filter((item) => item.title && item.image);
+
+  return jsonResponse({ source: 'deezer', candidates });
+}
+
+async function handleNeteaseCover(url) {
+  const trackName = trimCoverParam(url.searchParams.get('track_name'));
+  const artistName = trimCoverParam(url.searchParams.get('artist_name'));
+  const q = trimCoverParam(url.searchParams.get('q')) || [trackName, artistName].filter(Boolean).join(' ');
+  if (!q) return coverError('q parameter required', 400);
+
+  const api = `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&limit=5&offset=0`;
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(api, {
+      headers: {
+        'Accept': 'application/json',
+        'Referer': 'https://music.163.com/',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      },
+    }, COVER_TIMEOUT_MS);
+  } catch (error) {
+    return coverError(`NetEase failed: ${error.message || 'unknown'}`);
+  }
+
+  const songs = (data && data.result && Array.isArray(data.result.songs))
+    ? data.result.songs.slice(0, 5)
+    : [];
+  const candidates = songs.map((song) => {
+    const artists = Array.isArray(song.artists) && song.artists.length
+      ? song.artists
+      : (Array.isArray(song.ar) ? song.ar : []);
+    const album = song.album || song.al || {};
+    return {
+      source: 'netease',
+      id: String(song.id != null ? song.id : ''),
+      title: String(song.name || '').trim(),
+      artist: artists.map((item) => String((item && item.name) || '').trim()).filter(Boolean).join(', '),
+      album: String(album.name || '').trim(),
+      duration: Math.round((Number(song.duration ?? song.dt) || 0) / 1000),
+      image: httpsCoverUrl(album.picUrl || song.picUrl || ''),
+    };
+  }).filter((item) => item.title && item.image);
+
+  return jsonResponse({ source: 'netease', candidates });
+}
+
+async function handleMusicBrainzCover(url) {
+  const trackName = trimCoverParam(url.searchParams.get('track_name') || url.searchParams.get('title'));
+  const artistName = trimCoverParam(url.searchParams.get('artist_name') || url.searchParams.get('artist'));
+  const q = trimCoverParam(url.searchParams.get('q')) || [trackName, artistName].filter(Boolean).join(' ');
+  if (!trackName && !q) return coverError('q or track_name/title parameter required', 400);
+
+  const terms = [];
+  if (trackName) terms.push(`recording:"${trackName.replace(/["\\]/g, '\\$&')}"`);
+  if (artistName) terms.push(`artist:"${artistName.replace(/["\\]/g, '\\$&')}"`);
+  if (!terms.length) terms.push(q);
+
+  const api = new URL('https://musicbrainz.org/ws/2/recording/');
+  api.searchParams.set('query', terms.join(' AND '));
+  api.searchParams.set('limit', '4');
+  api.searchParams.set('fmt', 'json');
+  api.searchParams.set('inc', 'releases');
+
+  let data;
+  try {
+    data = await fetchJsonWithTimeout(api.toString(), {
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': LRCLIB_USER_AGENT,
+      },
+    }, COVER_TIMEOUT_MS);
+  } catch (error) {
+    return coverError(`MusicBrainz failed: ${error.message || 'unknown'}`);
+  }
+
+  const candidates = [];
+  const seen = new Set();
+  const recordings = Array.isArray(data && data.recordings) ? data.recordings.slice(0, 4) : [];
+
+  for (const recording of recordings) {
+    const title = String(recording.title || '').trim();
+    const artist = Array.isArray(recording['artist-credit'])
+      ? recording['artist-credit'].map((credit) => String((credit.artist && credit.artist.name) || credit.name || '').trim()).filter(Boolean).join(', ')
+      : '';
+    const releases = Array.isArray(recording.releases) ? recording.releases : [];
+
+    for (const release of releases) {
+      const mbid = String((release['release-group'] && release['release-group'].id) || '').trim();
+      if (!mbid || seen.has(mbid)) continue;
+      seen.add(mbid);
+
+      const image = `https://coverartarchive.org/release-group/${encodeURIComponent(mbid)}/front-500`;
+      try {
+        const response = await fetch(image, {
+          method: 'HEAD',
+          signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+          headers: { 'User-Agent': LRCLIB_USER_AGENT },
+        });
+        if (!response.ok) continue;
+      } catch (_) {
+        continue;
+      }
+
+      candidates.push({
+        source: 'musicbrainz',
+        id: mbid,
+        title,
+        artist,
+        album: String(release.title || '').trim(),
+        duration: 0,
+        image,
+      });
+      if (candidates.length >= 4) break;
+    }
+    if (candidates.length >= 4) break;
+  }
+
+  return jsonResponse({ source: 'musicbrainz', candidates });
+}
+
+async function handleCover(url) {
+  const source = String(url.searchParams.get('source') || '').trim().toLowerCase();
+  if (source === 'deezer') return handleDeezerCover(url);
+  if (source === 'netease') return handleNeteaseCover(url);
+  if (source === 'musicbrainz') return handleMusicBrainzCover(url);
+  return coverError('unknown cover source', 400);
+}
+
 // ---------- Endpoint handlers ----------
 
 export default {
@@ -766,6 +1095,22 @@ export default {
         return hitmoJsonResponse({ error: 'Method not allowed', tracks: [] }, { status: 405 });
       }
       return handleHitmoSearch(url);
+    }
+
+    // Lyrics proxy: GET /lyrics?source=lrclib|netease&...
+    if (path === '/lyrics') {
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method not allowed', candidates: [] }, { status: 405 });
+      }
+      return handleLyrics(url);
+    }
+
+    // Cover-art proxy: GET /cover?source=deezer|netease|musicbrainz&...
+    if (path === '/cover') {
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method not allowed', candidates: [] }, { status: 405 });
+      }
+      return handleCover(url);
     }
 
     // Hitmo audio proxy: GET/HEAD /hitmo-download?url=<encoded Hitmo MP3 URL>
