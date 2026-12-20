@@ -8,13 +8,17 @@
 /* ================= IndexedDB ================= */
 
 const DB_NAME = 'my-music';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_TRACKS = 'tracks';
 const STORE_BLOBS = 'blobs';
+const STORE_SETTINGS = 'settings';
 
 const LAST_TRACK_KEY = 'player.lastTrack';
 const SHUFFLE_KEY = 'player.shuffle';
 const REPEAT_KEY = 'player.repeat';
+const THEME_KEY = 'noipa.theme';
+const ICON_KEY = 'noipa.icon';
+const FOLDER_NAME_KEY = 'noipa.folderName';
 
 let dbPromise = null;
 let youtubeConversionActive = false;
@@ -34,6 +38,9 @@ function openDB() {
         }
         if (!database.objectStoreNames.contains(STORE_BLOBS)) {
           database.createObjectStore(STORE_BLOBS);
+        }
+        if (!database.objectStoreNames.contains(STORE_SETTINGS)) {
+          database.createObjectStore(STORE_SETTINGS);
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -455,25 +462,48 @@ function probeDuration(file) {
   });
 }
 
-async function importFiles(fileList) {
+async function importFiles(fileList, options = {}) {
   const all = Array.from(fileList || []);
   const files = all.filter(isAudioFile);
   const skipped = all.length - files.length;
+  const relativePaths = Array.from(options.relativePaths || []);
+  const source = options.source || '';
+  const dedupe = Boolean(options.dedupe);
+  const silent = Boolean(options.silent);
 
   if (!files.length) {
-    showToast(t('noAudio'));
-    return;
+    if (!silent) showToast(t('noAudio'));
+    return { added: 0, skippedExisting: 0, quotaReached: false };
   }
 
   if (navigator.storage && typeof navigator.storage.persist === 'function') {
     navigator.storage.persist().catch(() => {});
   }
 
+  const existingKeys = new Set();
+  if (dedupe) {
+    try {
+      const existing = await db.getAll(STORE_TRACKS);
+      existing.forEach((track) => {
+        if (track && track.sourceKey) existingKeys.add(track.sourceKey);
+      });
+    } catch (error) {
+      console.warn('Не удалось прочитать список песен для проверки дублей', error);
+    }
+  }
+
   let added = 0;
+  let skippedExisting = 0;
   let quotaReached = false;
 
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index];
+    const relativePath = relativePaths[index] || file.webkitRelativePath || file.name;
+    const sourceKey = source ? `${source}:${relativePath}:${file.size}:${file.lastModified}` : '';
+    if (dedupe && sourceKey && existingKeys.has(sourceKey)) {
+      skippedExisting += 1;
+      continue;
+    }
     showProgress(t('adding', { i: index + 1, n: files.length }));
     try {
       const duration = await probeDuration(file);
@@ -489,8 +519,14 @@ async function importFiles(fileList) {
         duration,
         addedAt: Date.now() + index,
       };
+      if (sourceKey) {
+        record.source = options.source || 'folder';
+        record.sourceKey = sourceKey;
+        record.sourcePath = relativePath;
+      }
       await db.put(STORE_TRACKS, record);
       await db.put(STORE_BLOBS, file, id);
+      if (sourceKey) existingKeys.add(sourceKey);
       added += 1;
     } catch (error) {
       console.error('Не удалось добавить файл', file.name, error);
@@ -502,19 +538,25 @@ async function importFiles(fileList) {
   }
 
   hideProgress();
-  await loadLibrary();
+  if (added > 0) await loadLibrary();
 
   if (quotaReached) {
     showToast(t('quota'), 3600);
   } else if (added > 0) {
-    showToast(added === 1 ? t('addedOne') : t('addedMany', { n: added, p: plural(added, 'песня', 'песни', 'песен') }));
-  } else {
+    if (silent) {
+      showToast(`Добавлено из папки: ${added}`);
+    } else {
+      showToast(added === 1 ? t('addedOne') : t('addedMany', { n: added, p: plural(added, 'песня', 'песни', 'песен') }));
+    }
+  } else if (!silent && skippedExisting === 0) {
     showToast(t('noAudio'), 3000);
   }
 
   if (skipped > 0) {
     setTimeout(() => showToast(t('skipped', { n: skipped })), 2000);
   }
+
+  return { added, skippedExisting, quotaReached };
 }
 
 /* ================= Медиатека ================= */
@@ -3575,6 +3617,344 @@ function onEnded() {
   }
 }
 
+/* ================= Настройки ================= */
+
+const APP_VERSION = '1.1.0';
+const THEME_VALUES = ['light', 'dark', 'auto'];
+const ICON_VARIANTS = [
+  { id: 'classic', name: 'Классическая', icon180: './icons/icon-180.png', icon192: './icons/icon-192.png', manifest: './manifest.webmanifest' },
+  { id: 'blue', name: 'Синяя', icon180: './icons/icon-180-blue.png', icon192: './icons/icon-192-blue.png', manifest: './manifest-blue.webmanifest' },
+  { id: 'emerald', name: 'Изумрудная', icon180: './icons/icon-180-emerald.png', icon192: './icons/icon-192-emerald.png', manifest: './manifest-emerald.webmanifest' },
+  { id: 'violet', name: 'Фиолетовая', icon180: './icons/icon-180-violet.png', icon192: './icons/icon-192-violet.png', manifest: './manifest-violet.webmanifest' },
+];
+const systemDarkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+let audioFolderHandle = null;
+let folderScanInFlight = false;
+let lastFolderScanAt = 0;
+
+function getThemePref() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (THEME_VALUES.includes(saved)) return saved;
+  } catch (_) { /* private mode */ }
+  return 'auto';
+}
+
+function applyTheme(preference, { persist = false } = {}) {
+  const pref = THEME_VALUES.includes(preference) ? preference : 'auto';
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, pref); } catch (_) { /* private mode */ }
+  }
+  const dark = pref === 'dark' || (pref === 'auto' && Boolean(systemDarkQuery && systemDarkQuery.matches));
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const themeColor = document.getElementById('themeColor');
+  if (themeColor) themeColor.setAttribute('content', dark ? '#000000' : '#ffffff');
+  const themeSub = document.getElementById('themeSub');
+  if (themeSub) {
+    themeSub.textContent = pref === 'light' ? 'Дневная' : pref === 'dark' ? 'Ночная' : 'Как в системе';
+  }
+  document.querySelectorAll('[data-theme-choice]').forEach((button) => {
+    const active = button.dataset.themeChoice === pref;
+    button.setAttribute('aria-checked', active ? 'true' : 'false');
+    button.classList.toggle('active', active);
+  });
+}
+
+function getIconVariant() {
+  try {
+    const saved = localStorage.getItem(ICON_KEY);
+    const found = ICON_VARIANTS.find((variant) => variant.id === saved);
+    if (found) return found;
+  } catch (_) { /* private mode */ }
+  return ICON_VARIANTS[0];
+}
+
+function applyIconChoice(id, { persist = false } = {}) {
+  const variant = ICON_VARIANTS.find((item) => item.id === id) || ICON_VARIANTS[0];
+  if (persist) {
+    try { localStorage.setItem(ICON_KEY, variant.id); } catch (_) { /* private mode */ }
+  }
+  const appleTouchIcon = document.getElementById('appleTouchIcon');
+  if (appleTouchIcon) {
+    appleTouchIcon.href = variant.icon180;
+    appleTouchIcon.setAttribute('sizes', '180x180');
+  }
+  const faviconLink = document.getElementById('faviconLink');
+  if (faviconLink) faviconLink.href = variant.icon192;
+  const manifestLink = document.getElementById('manifestLink');
+  if (manifestLink) manifestLink.href = variant.manifest;
+  const iconStatus = document.getElementById('iconStatus');
+  if (iconStatus) iconStatus.textContent = variant.name;
+  const iconPreview = document.getElementById('iconSettingPreview');
+  if (iconPreview) iconPreview.style.backgroundImage = `url("${variant.icon180}")`;
+  const aboutIcon = document.getElementById('aboutIcon');
+  if (aboutIcon) aboutIcon.src = variant.icon180;
+  document.querySelectorAll('#iconGrid .icon-option').forEach((button) => {
+    const active = button.dataset.iconId === variant.id;
+    button.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
+function renderIconGrid() {
+  const grid = document.getElementById('iconGrid');
+  if (!grid) return;
+  grid.textContent = '';
+  const currentId = getIconVariant().id;
+  ICON_VARIANTS.forEach((variant) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'icon-option';
+    button.dataset.iconId = variant.id;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', variant.id === currentId ? 'true' : 'false');
+    const image = document.createElement('img');
+    image.src = variant.icon180;
+    image.alt = '';
+    image.width = 84;
+    image.height = 84;
+    const name = document.createElement('span');
+    name.className = 'icon-option-name';
+    name.textContent = variant.name;
+    const check = document.createElement('span');
+    check.className = 'icon-option-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>';
+    button.append(image, name, check);
+    button.addEventListener('click', () => {
+      applyIconChoice(variant.id, { persist: true });
+      showToast('Иконка выбрана. На iPhone добавьте приложение на экран «Домой» заново.', 4200);
+    });
+    grid.appendChild(button);
+  });
+}
+
+function supportsFolderPicker() {
+  return typeof window.showDirectoryPicker === 'function';
+}
+
+async function loadFolderHandle() {
+  try {
+    audioFolderHandle = (await db.get(STORE_SETTINGS, 'audioFolder')) || null;
+  } catch (error) {
+    console.warn('Не удалось прочитать выбранную папку', error);
+    audioFolderHandle = null;
+  }
+  return audioFolderHandle;
+}
+
+async function saveFolderHandle(handle) {
+  audioFolderHandle = handle;
+  try {
+    await db.put(STORE_SETTINGS, handle, 'audioFolder');
+  } catch (error) {
+    console.warn('Не удалось сохранить доступ к папке', error);
+  }
+  if (handle && handle.name) {
+    try { localStorage.setItem(FOLDER_NAME_KEY, handle.name); } catch (_) { /* private mode */ }
+  }
+}
+
+async function clearFolderHandle() {
+  audioFolderHandle = null;
+  try { await db.remove(STORE_SETTINGS, 'audioFolder'); } catch (error) { console.warn('Не удалось отвязать папку', error); }
+  try { localStorage.removeItem(FOLDER_NAME_KEY); } catch (_) { /* private mode */ }
+}
+
+async function renderFolderSetting() {
+  const status = document.getElementById('folderStatus');
+  const actions = document.getElementById('folderActions');
+  const hint = document.getElementById('folderHint');
+  const rescan = document.getElementById('folderRescanBtn');
+  if (!status || !actions || !hint || !rescan) return;
+
+  if (!audioFolderHandle) {
+    let manualName = '';
+    try { manualName = localStorage.getItem(FOLDER_NAME_KEY) || ''; } catch (_) { /* private mode */ }
+    status.textContent = manualName ? `Выбрана вручную: ${manualName}` : 'Папка не выбрана';
+    actions.hidden = true;
+    if (supportsFolderPicker()) {
+      hint.textContent = 'Выберите папку — новые аудиофайлы из неё будут добавляться в медиатеку автоматически.';
+    } else {
+      hint.textContent = 'На этом устройстве браузер не сохраняет постоянный доступ к папке. Папку можно выбрать вручную, но при следующем запуске выбрать её снова.';
+    }
+    return;
+  }
+
+  let permission = 'prompt';
+  try { permission = await audioFolderHandle.queryPermission({ mode: 'read' }); } catch (_) { /* ignore */ }
+  const folderName = audioFolderHandle.name || 'Папка';
+  actions.hidden = false;
+  if (permission === 'granted') {
+    status.textContent = `Автоимпорт включён · ${folderName}`;
+    hint.textContent = 'Новые аудиофайлы из выбранной папки добавляются автоматически при запуске и возвращении в приложение.';
+    rescan.textContent = 'Проверить сейчас';
+  } else if (permission === 'prompt') {
+    status.textContent = `Нужно разрешить доступ · ${folderName}`;
+    hint.textContent = 'Нажмите «Разрешить доступ», чтобы снова включить автоматическое добавление файлов из папки.';
+    rescan.textContent = 'Разрешить доступ';
+  } else {
+    status.textContent = `Доступ закрыт · ${folderName}`;
+    hint.textContent = 'Отвяжите папку и выберите её заново, чтобы снова включить автоимпорт.';
+    rescan.textContent = 'Проверить сейчас';
+  }
+}
+
+async function scanAudioFolder({ silent = true } = {}) {
+  if (!audioFolderHandle || folderScanInFlight) return { added: 0, skippedExisting: 0, quotaReached: false };
+  if (silent && Date.now() - lastFolderScanAt < 4000) return { added: 0, skippedExisting: 0, quotaReached: false };
+
+  let permission = 'prompt';
+  try { permission = await audioFolderHandle.queryPermission({ mode: 'read' }); } catch (_) { /* ignore */ }
+  if (permission !== 'granted') {
+    if (silent) {
+      await renderFolderSetting();
+      return { added: 0, skippedExisting: 0, quotaReached: false };
+    }
+    try { permission = await audioFolderHandle.requestPermission({ mode: 'read' }); } catch (_) { permission = 'denied'; }
+    await renderFolderSetting();
+    if (permission !== 'granted') return { added: 0, skippedExisting: 0, quotaReached: false };
+  }
+
+  folderScanInFlight = true;
+  try {
+    const files = [];
+    const relativePaths = [];
+    const walk = async (directory, prefix = '') => {
+      for await (const entry of directory.values()) {
+        if (entry.kind === 'file') {
+          const file = await entry.getFile();
+          if (isAudioFile(file)) {
+            files.push(file);
+            relativePaths.push(`${prefix}${file.name}`);
+          }
+        } else if (entry.kind === 'directory') {
+          await walk(entry, `${prefix}${entry.name}/`);
+        }
+      }
+    };
+    await walk(audioFolderHandle);
+    lastFolderScanAt = Date.now();
+    if (!files.length) {
+      if (!silent) showToast('В выбранной папке нет аудиофайлов');
+      return { added: 0, skippedExisting: 0, quotaReached: false };
+    }
+    const result = await importFiles(files, {
+      relativePaths,
+      source: 'folder',
+      dedupe: true,
+      silent,
+    });
+    return result;
+  } catch (error) {
+    console.warn('Не удалось прочитать выбранную папку', error);
+    if (!silent) showToast('Не удалось прочитать папку. Разрешите доступ заново.');
+    return { added: 0, skippedExisting: 0, quotaReached: false };
+  } finally {
+    folderScanInFlight = false;
+    await renderFolderSetting();
+  }
+}
+
+async function pickAudioFolder() {
+  if (!supportsFolderPicker()) {
+    const input = document.getElementById('folderInput');
+    if (input) input.click();
+    return;
+  }
+  if (audioFolderHandle) {
+    await scanAudioFolder({ silent: false });
+    return;
+  }
+  try {
+    const handle = await window.showDirectoryPicker({ id: 'noipa-audio-folder', mode: 'read' });
+    await saveFolderHandle(handle);
+    await renderFolderSetting();
+    await scanAudioFolder({ silent: false });
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    console.warn('Не удалось выбрать папку', error);
+    showToast('Не удалось открыть папку');
+  }
+}
+
+function handleFolderInputChange() {
+  const input = document.getElementById('folderInput');
+  if (!input) return;
+  const all = Array.from(input.files || []);
+  input.value = '';
+  const audioFiles = all.filter(isAudioFile);
+  if (!audioFiles.length) {
+    showToast(t('noAudio'));
+    return;
+  }
+  const relativePaths = audioFiles.map((file) => file.webkitRelativePath || file.name);
+  const folderName = relativePaths[0] ? relativePaths[0].split('/')[0] : '';
+  if (folderName) {
+    try { localStorage.setItem(FOLDER_NAME_KEY, folderName); } catch (_) { /* private mode */ }
+  }
+  void importFiles(audioFiles, {
+    relativePaths,
+    source: 'folder-manual',
+    dedupe: true,
+    silent: false,
+  }).then(() => renderFolderSetting());
+}
+
+function updateAboutInfo() {
+  const variant = getIconVariant();
+  const aboutIcon = document.getElementById('aboutIcon');
+  if (aboutIcon) aboutIcon.src = variant.icon180;
+  const aboutVersion = document.getElementById('aboutVersion');
+  if (aboutVersion) aboutVersion.textContent = `Версия ${APP_VERSION}`;
+  const aboutStats = document.getElementById('aboutStats');
+  if (aboutStats) {
+    const count = state.tracks.length;
+    const totalSize = state.tracks.reduce((sum, track) => sum + (track.size || 0), 0);
+    aboutStats.textContent = count
+      ? `В медиатеке: ${count} ${plural(count, 'песня', 'песни', 'песен')} · ${formatSize(totalSize)}`
+      : 'В медиатеке пока нет песен.';
+  }
+}
+
+function openSimpleSheet(sheet) {
+  if (!sheet) return;
+  sheet.hidden = false;
+}
+
+function closeSimpleSheet(sheet) {
+  if (!sheet) return;
+  sheet.hidden = true;
+}
+
+async function initSettings() {
+  applyTheme(getThemePref());
+  if (systemDarkQuery) {
+    const handleSystemThemeChange = () => {
+      if (getThemePref() === 'auto') applyTheme('auto');
+    };
+    if (typeof systemDarkQuery.addEventListener === 'function') systemDarkQuery.addEventListener('change', handleSystemThemeChange);
+    else if (typeof systemDarkQuery.addListener === 'function') systemDarkQuery.addListener(handleSystemThemeChange);
+  }
+  renderIconGrid();
+  applyIconChoice(getIconVariant().id);
+  await loadFolderHandle();
+  await renderFolderSetting();
+  if (audioFolderHandle) {
+    let permission = 'prompt';
+    try { permission = await audioFolderHandle.queryPermission({ mode: 'read' }); } catch (_) { /* ignore */ }
+    if (permission === 'granted') {
+      lastFolderScanAt = 0;
+      void scanAudioFolder({ silent: true });
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && audioFolderHandle) {
+      void scanAudioFolder({ silent: true });
+    }
+  });
+}
+
 /* ================= Интерфейс ================= */
 
 function pickFiles() {
@@ -3709,6 +4089,67 @@ function bindEvents() {
     } else if (event.key === 'Escape' && !nowPlaying.hidden) {
       closeNowPlaying();
     }
+  });
+
+  document.querySelectorAll('[data-theme-choice]').forEach((button) => {
+    button.addEventListener('click', () => applyTheme(button.dataset.themeChoice, { persist: true }));
+  });
+
+  const iconSettingBtn = document.getElementById('iconSettingBtn');
+  const iconSheet = document.getElementById('iconSheet');
+  const iconSheetClose = document.getElementById('iconSheetClose');
+  if (iconSettingBtn && iconSheet) {
+    iconSettingBtn.addEventListener('click', () => {
+      renderIconGrid();
+      openSimpleSheet(iconSheet);
+    });
+  }
+  if (iconSheetClose && iconSheet) iconSheetClose.addEventListener('click', () => closeSimpleSheet(iconSheet));
+  if (iconSheet) iconSheet.addEventListener('click', (event) => {
+    if (event.target === iconSheet) closeSimpleSheet(iconSheet);
+  });
+
+  const aboutBtn = document.getElementById('aboutBtn');
+  const aboutSheet = document.getElementById('aboutSheet');
+  const aboutClose = document.getElementById('aboutClose');
+  if (aboutBtn && aboutSheet) {
+    aboutBtn.addEventListener('click', () => {
+      updateAboutInfo();
+      openSimpleSheet(aboutSheet);
+    });
+  }
+  if (aboutClose && aboutSheet) aboutClose.addEventListener('click', () => closeSimpleSheet(aboutSheet));
+  if (aboutSheet) aboutSheet.addEventListener('click', (event) => {
+    if (event.target === aboutSheet) closeSimpleSheet(aboutSheet);
+  });
+
+  const folderSettingBtn = document.getElementById('folderSettingBtn');
+  const folderRescanBtn = document.getElementById('folderRescanBtn');
+  const folderClearBtn = document.getElementById('folderClearBtn');
+  const folderInput = document.getElementById('folderInput');
+  if (folderSettingBtn) folderSettingBtn.addEventListener('click', () => { void pickAudioFolder(); });
+  if (folderRescanBtn) {
+    folderRescanBtn.addEventListener('click', async () => {
+      if (!audioFolderHandle) {
+        await pickAudioFolder();
+        return;
+      }
+      await scanAudioFolder({ silent: false });
+    });
+  }
+  if (folderClearBtn) {
+    folderClearBtn.addEventListener('click', async () => {
+      await clearFolderHandle();
+      await renderFolderSetting();
+      showToast('Папка отвязана');
+    });
+  }
+  if (folderInput) folderInput.addEventListener('change', handleFolderInputChange);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (iconSheet && !iconSheet.hidden) closeSimpleSheet(iconSheet);
+    if (aboutSheet && !aboutSheet.hidden) closeSimpleSheet(aboutSheet);
   });
 
   setActiveTab('library');
@@ -4004,6 +4445,7 @@ async function init() {
   restoreModes();
 
   await loadLibrary();
+  await initSettings();
 
   const lastId = localStorage.getItem(LAST_TRACK_KEY);
   const lastTrack = lastId ? getTrack(lastId) : null;

@@ -1,7 +1,7 @@
 /* Кэш оболочки приложения. Музыка хранится отдельно — в IndexedDB,
    поэтому service worker её не кэширует.
    После изменения файлов поднимите версию, иначе iPhone покажет старую. */
-const CACHE = 'music-player-v59';
+const CACHE = 'music-player-v60';
 
 const ASSETS = [
   './',
@@ -11,10 +11,25 @@ const ASSETS = [
   './worker-transport.js',
   './app.js',
   './manifest.webmanifest',
+  './manifest-blue.webmanifest',
+  './manifest-emerald.webmanifest',
+  './manifest-violet.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-512-maskable.png',
+  './icons/icon-180-blue.png',
+  './icons/icon-192-blue.png',
+  './icons/icon-512-blue.png',
+  './icons/icon-512-maskable-blue.png',
+  './icons/icon-180-emerald.png',
+  './icons/icon-192-emerald.png',
+  './icons/icon-512-emerald.png',
+  './icons/icon-512-maskable-emerald.png',
+  './icons/icon-180-violet.png',
+  './icons/icon-192-violet.png',
+  './icons/icon-512-violet.png',
+  './icons/icon-512-maskable-violet.png',
   './plugins/video-to-mp3/plugin.css',
   './plugins/video-to-mp3/plugin.js',
   './plugins/video-to-mp3/manifest.json'
