@@ -936,10 +936,17 @@ body.has-player .bottom-nav { bottom: 0; }
 .np-info {
   position: relative;
   z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
   min-width: 0;
 }
 
 .np-title {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
   margin: 0;
   font-size: 22px;
   font-weight: 700;
@@ -950,6 +957,9 @@ body.has-player .bottom-nav { bottom: 0; }
 }
 
 .np-artist {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
   margin: 3px 0 0;
   font-size: 19px;
   font-weight: 500;
@@ -957,6 +967,13 @@ body.has-player .bottom-nav { bottom: 0; }
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.np-info-delete {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-self: end;
+  align-self: center;
 }
 
 .np-progress {
