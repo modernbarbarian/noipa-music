@@ -587,8 +587,9 @@ function createQuickTrackCard(track) {
   card.className = 'quick-track';
   card.dataset.id = track.id;
 
-  const art = createArt(track);
+  const art = document.createElement('div');
   art.className = 'quick-track-art';
+  applyArt(art, track);
 
   const play = document.createElement('button');
   play.className = 'quick-track-play';
@@ -647,6 +648,13 @@ function renderLibrary() {
   const tracks = filteredTracks();
   const total = state.tracks.length;
 
+  // Переключаем вид до отрисовки списков: если рендер трека упадёт,
+  // кнопка «Назад» всё равно должна вернуть в медиатеку.
+  const overview = document.getElementById('libraryOverview');
+  const songsPage = document.getElementById('songsPage');
+  if (overview) overview.hidden = libraryView !== 'overview';
+  if (songsPage) songsPage.hidden = libraryView !== 'songs';
+
   empty.hidden = total > 0;
   if (searchWrap) searchWrap.hidden = total === 0;
   if (sectionTitle) sectionTitle.hidden = total === 0;
@@ -661,10 +669,6 @@ function renderLibrary() {
   updateStats();
   renderQuickSongs();
 
-  const overview = document.getElementById('libraryOverview');
-  const songsPage = document.getElementById('songsPage');
-  if (overview) overview.hidden = libraryView !== 'overview';
-  if (songsPage) songsPage.hidden = libraryView !== 'songs';
   list.hidden = libraryView !== 'songs' || tracks.length === 0;
   empty.hidden = libraryView !== 'songs' || total > 0;
   noResults.hidden = libraryView !== 'songs' || !(total > 0 && tracks.length === 0);
@@ -3697,13 +3701,16 @@ function bindEvents() {
     });
   }
 
-  /* ---------- Свайп вправо для удаления трека ---------- */
+  /* ---------- Свайп справа налево для удаления трека ---------- */
 
+  const SWIPE_EDGE_PX = 34;
+  const SWIPE_DELETE_PX = 70;
   let touchStartX = 0;
-  let touchCurrentX = 0;
+  let touchStartY = 0;
   let swipeTrackItem = null;
   let swipeIndicator = null;
   let swipeMaxDelta = 0;
+  let swipeActive = false;
 
   function ensureSwipeIndicator() {
     if (swipeIndicator) return swipeIndicator;
@@ -3716,62 +3723,103 @@ function bindEvents() {
     return swipeIndicator;
   }
 
+  function hideSwipeIndicator(animated = true) {
+    if (!swipeIndicator) return;
+    swipeIndicator.style.transition = animated ? 'opacity 0.15s ease' : 'none';
+    swipeIndicator.style.opacity = '0';
+    if (animated) {
+      setTimeout(() => {
+        if (swipeIndicator) swipeIndicator.style.display = 'none';
+      }, 150);
+    } else {
+      swipeIndicator.style.display = 'none';
+    }
+  }
+
+  function resetSwipeTrack() {
+    if (!swipeTrackItem) return;
+    swipeTrackItem.style.transition = 'transform 0.2s ease';
+    swipeTrackItem.style.transform = 'translateX(0)';
+    swipeTrackItem.style.willChange = '';
+    swipeTrackItem = null;
+    swipeActive = false;
+    swipeMaxDelta = 0;
+  }
+
   list.addEventListener('touchstart', (event) => {
     const item = event.target.closest('.track');
     if (!item) return;
+    const touch = event.changedTouches[0];
+    const rect = item.getBoundingClientRect();
+    // Удаление начинается только у правого края строки,
+    // чтобы не мешать обычному нажатию по треку.
+    if (touch.clientX < rect.right - SWIPE_EDGE_PX) return;
     swipeTrackItem = item;
-    touchStartX = event.changedTouches[0].screenX;
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
     swipeMaxDelta = 0;
-    swipeTrackItem.style.transition = 'none';
-    swipeTrackItem.style.transform = 'translateX(0)';
-    swipeTrackItem.style.willChange = 'transform';
+    swipeActive = false;
+    item.style.transition = 'none';
+    item.style.transform = 'translateX(0)';
+    item.style.willChange = 'transform';
     ensureSwipeIndicator();
-    swipeIndicator.style.display = 'none';
+    hideSwipeIndicator(false);
   }, { passive: true });
 
   list.addEventListener('touchmove', (event) => {
     if (!swipeTrackItem) return;
-    touchCurrentX = event.changedTouches[0].screenX;
-    const delta = touchCurrentX - touchStartX;
-    if (delta > 0) {
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - touchStartX;
+    const deltaY = touch.clientY - touchStartY;
+
+    if (!swipeActive) {
+      if (Math.abs(deltaX) < 8 && Math.abs(deltaY) < 8) return;
+      // Вертикальный жест — это скролл, свайп отменяем.
+      if (Math.abs(deltaY) > Math.abs(deltaX)) {
+        hideSwipeIndicator();
+        resetSwipeTrack();
+        return;
+      }
+      swipeActive = true;
+    }
+
+    if (deltaX < 0) {
+      if (event.cancelable) event.preventDefault();
+      const delta = Math.max(deltaX, -120);
       swipeMaxDelta = delta;
       swipeTrackItem.style.transform = `translateX(${delta}px)`;
-      // Show indicator aligned to the track
       const rect = swipeTrackItem.getBoundingClientRect();
+      const magnitude = Math.abs(delta);
       swipeIndicator.style.display = 'block';
       swipeIndicator.style.top = `${rect.top}px`;
-      swipeIndicator.style.left = `${rect.right - 56 - delta}px`;
+      swipeIndicator.style.left = `${rect.right - magnitude / 2 - 28}px`;
       swipeIndicator.style.height = `${rect.height}px`;
-      const opacity = Math.min(1, delta / 70);
-      swipeIndicator.style.opacity = String(opacity);
+      swipeIndicator.style.opacity = String(Math.min(1, magnitude / SWIPE_DELETE_PX));
     } else {
-      swipeIndicator.style.display = 'none';
+      swipeMaxDelta = 0;
+      swipeTrackItem.style.transform = 'translateX(0)';
+      hideSwipeIndicator(false);
     }
-  }, { passive: true });
+  }, { passive: false });
+
+  function finishSwipe(shouldDelete) {
+    if (!swipeTrackItem) return;
+    const item = swipeTrackItem;
+    const id = item.dataset.id;
+    hideSwipeIndicator();
+    resetSwipeTrack();
+    if (shouldDelete && id) removeTrack(id);
+  }
 
   list.addEventListener('touchend', () => {
     if (!swipeTrackItem) return;
-    const delta = touchCurrentX - touchStartX;
-    const shouldDelete = delta > 70;
+    const shouldDelete = swipeActive && swipeMaxDelta <= -SWIPE_DELETE_PX;
+    finishSwipe(shouldDelete);
+  });
 
-    swipeTrackItem.style.transition = 'transform 0.2s ease';
-    swipeTrackItem.style.transform = 'translateX(0)';
-    swipeTrackItem.style.willChange = '';
-
-    if (swipeIndicator) {
-      swipeIndicator.style.transition = 'opacity 0.15s ease';
-      swipeIndicator.style.opacity = '0';
-      setTimeout(() => {
-        if (swipeIndicator) swipeIndicator.style.display = 'none';
-        swipeIndicator = null;
-      }, 150);
-    }
-
-    if (shouldDelete) {
-      const id = swipeTrackItem.dataset.id;
-      if (id) removeTrack(id);
-    }
-    swipeTrackItem = null;
+  list.addEventListener('touchcancel', () => {
+    if (!swipeTrackItem) return;
+    finishSwipe(false);
   });
 }
 

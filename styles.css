@@ -452,6 +452,7 @@ body.has-player .bottom-nav { bottom: 0; }
   align-items: center;
   min-height: 64px;
   padding-left: 16px;
+  touch-action: pan-y;
   transition: transform 0.2s ease, background 0.2s ease;
 }
 
