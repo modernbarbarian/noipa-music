@@ -5245,7 +5245,7 @@ function onEnded() {
 const APP_VERSION = '1.1.0';
 const THEME_VALUES = ['light', 'dark', 'auto'];
 const ICON_VARIANTS = [
-  { id: 'classic', name: 'Классическая', icon180: './icons/icon-180.png', icon192: './icons/icon-192.png', manifest: './manifest.webmanifest' },
+  { id: 'classic', name: 'Нейтральная', icon180: './icons/icon-180.png', icon192: './icons/icon-192.png', manifest: './manifest.webmanifest' },
   { id: 'blue', name: 'Синяя', icon180: './icons/icon-180-blue.png', icon192: './icons/icon-192-blue.png', manifest: './manifest-blue.webmanifest' },
   { id: 'emerald', name: 'Изумрудная', icon180: './icons/icon-180-emerald.png', icon192: './icons/icon-192-emerald.png', manifest: './manifest-emerald.webmanifest' },
   { id: 'violet', name: 'Фиолетовая', icon180: './icons/icon-180-violet.png', icon192: './icons/icon-192-violet.png', manifest: './manifest-violet.webmanifest' },
@@ -5540,9 +5540,36 @@ function updateAboutInfo() {
   }
 }
 
+function enterSubpage(title) {
+  document.body.classList.add('subpage-active');
+  const topTitle = document.querySelector('.topbar .titles h1');
+  if (topTitle) topTitle.textContent = title;
+}
+
+function exitSubpage() {
+  document.body.classList.remove('subpage-active');
+  const activeTab = document.querySelector('[data-tab]:not([hidden])');
+  if (activeTab) {
+    const names = { home: 'Главная', search: 'Поиск', library: 'Медиатека', settings: 'Настройки' };
+    const topTitle = document.querySelector('.topbar .titles h1');
+    if (topTitle) topTitle.textContent = names[activeTab.dataset.tab] || 'Медиатека';
+  }
+}
+
+window.enterSubpage = enterSubpage;
+window.exitSubpage = exitSubpage;
+
 function openSimpleSheet(sheet) {
   if (!sheet) return;
   sheet.hidden = false;
+  const titles = {
+    iconSheet: 'Иконка',
+    cacheSheet: 'Кэш',
+    aboutSheet: 'О приложении',
+    lyricsSourcesSheet: 'Источники текстов',
+    coverArtSheet: 'Источники обложек',
+  };
+  enterSubpage(titles[sheet.id] || sheet.getAttribute('aria-label') || 'Настройки');
   pushNativeBack(`sheet:${sheet.id}`, () => closeSimpleSheet(sheet));
 }
 
@@ -5550,6 +5577,7 @@ function closeSimpleSheet(sheet) {
   if (!sheet) return;
   removeNativeBack(`sheet:${sheet.id}`);
   sheet.hidden = true;
+  exitSubpage();
 }
 
 async function initSettings() {
@@ -5612,6 +5640,7 @@ function openRenameTrackSheet(trackId) {
   input.value = track.title || track.name || '';
   if (artistInput) artistInput.value = track.artist || '';
   sheet.hidden = false;
+  enterSubpage('Переименовать песню');
   pushNativeBack('rename-track', closeRenameTrackSheet);
   document.body.classList.add('rename-track-open');
   syncRenameVisualViewport();
@@ -5630,6 +5659,7 @@ function closeRenameTrackSheet() {
     sheet.style.removeProperty('--rename-vv-offset-top');
   }
   document.body.classList.remove('rename-track-open');
+  exitSubpage();
   renameTrackId = '';
 }
 
@@ -5665,15 +5695,18 @@ function bindEvents() {
   if (songsEntry) songsEntry.addEventListener('click', () => {
     libraryView = 'songs';
     renderLibrary();
+    enterSubpage('Песни');
     pushNativeBack('library-songs', () => {
       libraryView = 'overview';
       renderLibrary();
+      exitSubpage();
     });
   });
   if (songsBack) songsBack.addEventListener('click', () => {
     removeNativeBack('library-songs');
     libraryView = 'overview';
     renderLibrary();
+    exitSubpage();
   });
 
   const quickSongs = document.getElementById('quickSongs');

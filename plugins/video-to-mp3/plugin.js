@@ -645,6 +645,7 @@
     state.lastFocus = document.activeElement;
     els.sheet.hidden = false;
     document.body.classList.add('vmp-open');
+    if (typeof window.enterSubpage === 'function') window.enterSubpage(LANG === 'ru' ? 'Видео → MP3' : 'Video → MP3');
     els.button.setAttribute('aria-expanded', 'true');
     setState('');
     updateControls();
@@ -664,6 +665,7 @@
     }
     els.sheet.hidden = true;
     document.body.classList.remove('vmp-open');
+    if (typeof window.exitSubpage === 'function') window.exitSubpage();
     els.button.setAttribute('aria-expanded', 'false');
     if (state.lastFocus && typeof state.lastFocus.focus === 'function') {
       state.lastFocus.focus();
@@ -705,7 +707,7 @@
     document.querySelector('.vmp-subtitle').textContent = STR.subtitle;
     els.button.setAttribute('aria-label', STR.ariaOpen);
     els.button.setAttribute('title', STR.ariaOpen);
-    els.close.setAttribute('aria-label', LANG === 'ru' ? 'Закрыть' : 'Close');
+    els.close.setAttribute('aria-label', LANG === 'ru' ? 'Назад к настройкам' : 'Back to settings');
     els.dropTitle.textContent = STR.dropTitle;
     els.dropFormats.textContent = STR.dropFormats;
     els.dropHint.textContent = STR.hint;

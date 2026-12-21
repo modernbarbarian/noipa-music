@@ -79,11 +79,10 @@
       </div>
 
       <div class="songs-page" id="songsPage" hidden>
-        <button class="songs-back" id="songsBack" type="button" aria-label="Назад в медиатеку">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-          Медиатека
+        <button class="songs-back glass-back" id="songsBack" type="button" aria-label="Назад в медиатеку">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
+          <span>Назад</span>
         </button>
-        <h2 class="section-title" id="sectionTitle">Песни</h2>
       </div>
 
       <section class="empty" id="empty">
@@ -462,9 +461,6 @@
   </div>
 
   <section class="zaycev-sheet search-tab-sheet" id="uniSheet" hidden aria-label="Поиск и скачивание">
-    <div class="zaycev-sheet-header">
-      <h2>Поиск и скачивание</h2>
-    </div>
 
     <div class="zaycev-search">
       <input id="uniInput" type="search" placeholder="Поиск треков" autocomplete="off" spellcheck="false">
@@ -491,10 +487,8 @@
         <h2 id="vmpTitle">Видео → MP3</h2>
         <p class="vmp-subtitle">Локально, без загрузки в интернет</p>
       </div>
-      <button class="zaycev-close" id="vmpClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
+      <button class="zaycev-close glass-back" id="vmpClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
 
@@ -574,10 +568,8 @@
         <h2>Иконка</h2>
         <p class="settings-sheet-subtitle">Вариант для экрана «Домой»</p>
       </div>
-      <button class="zaycev-close" id="iconSheetClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
+      <button class="zaycev-close glass-back" id="iconSheetClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
     <p class="settings-sheet-note">На iPhone иконка закрепляется при добавлении на экран «Домой». После смены удалите старую иконку и добавьте приложение снова.</p>
@@ -590,8 +582,8 @@
         <h2>Кэш</h2>
         <p class="settings-sheet-subtitle">Данные приложения без медиатеки</p>
       </div>
-      <button class="zaycev-close" id="cacheSheetClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      <button class="zaycev-close glass-back" id="cacheSheetClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
     <div class="settings-card cache-total-card">
@@ -622,10 +614,8 @@
       <div>
         <h2>О приложении</h2>
       </div>
-      <button class="zaycev-close" id="aboutClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
+      <button class="zaycev-close glass-back" id="aboutClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
     <div class="about-hero">
@@ -650,10 +640,8 @@
         <h2>Источники текстов</h2>
         <p class="settings-sheet-subtitle">Открытые базы синхронизированных текстов</p>
       </div>
-      <button class="zaycev-close" id="lyricsSourcesClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"></path>
-        </svg>
+      <button class="zaycev-close glass-back" id="lyricsSourcesClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
     <p class="settings-sheet-note">Приложение ищет текст в выбранных источниках. Если доступны несколько вариантов, выбирается наиболее подходящий по названию, исполнителю и длительности; синхронизированный текст имеет приоритет.</p>
@@ -686,8 +674,8 @@
         <h2>Источники обложек</h2>
         <p class="settings-sheet-subtitle">Обложки ищутся в открытых базах при добавлении или по запросу</p>
       </div>
-      <button class="zaycev-close" id="coverArtClose" type="button" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      <button class="zaycev-close glass-back" id="coverArtClose" type="button" aria-label="Назад к настройкам">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg>
       </button>
     </div>
     <p class="settings-sheet-note">Обложка загружается в фоновом режиме при первом открытии трека. Если обложка уже найдена, повторный поиск не выполняется.</p>
