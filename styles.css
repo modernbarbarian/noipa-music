@@ -871,6 +871,25 @@ input:focus-visible {
     0 12px 32px rgba(0, 0, 0, 0.14),
     0 1px 0 var(--glass-rim) inset;
 }
+.topbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -12px;
+  right: -12px;
+  top: -10px;
+  height: calc(100% + 54px);
+  border-radius: 22px 22px 28px 28px;
+  background: linear-gradient(to bottom,
+    var(--topbar-bg) 0,
+    var(--topbar-bg) 58%,
+    rgba(8, 10, 18, 0) 100%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  -webkit-backdrop-filter: blur(30px) saturate(1.6);
+  mask-image: linear-gradient(to bottom, #000 0 72%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0 72%, transparent 100%);
+  pointer-events: none;
+}
 
 .topbar-row {
   display: flex;
@@ -951,6 +970,9 @@ h1 {
 
 /* ---------- Контент ---------- */
 
+.content > .app-tab:not([hidden]) {
+  padding-top: 12px;
+}
 .content {
   padding-bottom: calc(28px + var(--safe-bottom));
 }
