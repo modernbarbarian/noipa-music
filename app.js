@@ -300,6 +300,7 @@ const npArt = document.getElementById('npArt');
 const npTitle = document.getElementById('npTitle');
 const npArtist = document.getElementById('npArtist');
 const npSeek = document.getElementById('npSeek');
+const npProgress = npSeek?.closest('.np-progress') || null;
 const npCur = document.getElementById('npCur');
 const npRemain = document.getElementById('npRemain');
 const npPlay = document.getElementById('npPlay');
@@ -832,9 +833,12 @@ function updateSeekUI(current, duration) {
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const ratio = safeDuration ? Math.min(Math.max(current / safeDuration, 0), 1) : 0;
 
+  const percent = `${ratio * 100}%`;
+
   npSeek.value = String(Math.round(ratio * 1000));
-  npSeek.style.setProperty('--p', `${ratio * 100}%`);
-  miniProgress.style.width = `${ratio * 100}%`;
+  npSeek.style.setProperty('--p', percent);
+  npProgress?.style.setProperty('--p', percent);
+  miniProgress.style.width = percent;
   npCur.textContent = formatTime(current);
   npRemain.textContent = `-${formatTime(Math.max(0, safeDuration - current))}`;
 }

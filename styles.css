@@ -1146,11 +1146,23 @@ body.has-player .bottom-nav { bottom: 0; }
 }
 
 .mini-progress span {
+  position: relative;
   display: block;
   width: 0;
   height: 100%;
   background: var(--progress-fill);
   transition: width 0.15s linear;
+}
+
+.mini-progress span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.28) 0 1px,
+    transparent 1px 4px
+  );
 }
 
 /* ---------- Полноэкранный плеер ---------- */
@@ -1588,12 +1600,44 @@ button.np-inline-source:active { opacity: 0.72; }
 .np-info-lyrics:disabled { opacity: 0.5; }
 
 .np-progress {
+  --p: 0%;
   position: relative;
   z-index: 1;
   margin-top: 22px;
 }
 
+.np-progress::before,
+.np-progress::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  height: 8px;
+  pointer-events: none;
+}
+
+.np-progress::before {
+  left: 0;
+  width: var(--p);
+  background: repeating-linear-gradient(
+    to right,
+    var(--text) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.np-progress::after {
+  left: var(--p);
+  width: calc(100% - var(--p));
+  background: repeating-linear-gradient(
+    to right,
+    var(--seek-track) 0 2px,
+    transparent 2px 6px
+  );
+}
+
 .np-seek {
+  position: relative;
+  z-index: 2;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -1606,13 +1650,7 @@ button.np-inline-source:active { opacity: 0.72; }
 .np-seek::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(
-    to right,
-    var(--text) 0%,
-    var(--text) var(--p, 0%),
-    var(--seek-track) var(--p, 0%),
-    var(--seek-track) 100%
-  );
+  background: transparent;
 }
 
 .np-seek::-webkit-slider-thumb {
@@ -1639,7 +1677,7 @@ button.np-inline-source:active { opacity: 0.72; }
 .np-seek::-moz-range-progress {
   height: 4px;
   border-radius: 2px;
-  background: var(--text);
+  background: transparent;
 }
 
 .np-seek::-moz-range-thumb {
