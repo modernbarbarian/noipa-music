@@ -132,7 +132,7 @@
             <div class="theme-segments" role="radiogroup" aria-label="Тема">
               <button class="theme-segment" type="button" role="radio" aria-checked="false" data-theme-choice="light">Дневная</button>
               <button class="theme-segment" type="button" role="radio" aria-checked="false" data-theme-choice="dark">Ночная</button>
-              <button class="theme-segment" type="button" role="radio" aria-checked="true" data-theme-choice="auto">Автоматическая</button>
+              <button class="theme-segment" type="button" role="radio" aria-checked="true" data-theme-choice="auto">Авто</button>
             </div>
             <button class="settings-row" id="iconSettingBtn" type="button">
               <span class="settings-icon settings-icon-preview" id="iconSettingPreview" aria-hidden="true"></span>
@@ -282,20 +282,21 @@
   </main>
 
   <nav class="bottom-nav" id="bottomNav" aria-label="Основная навигация">
+    <span class="bottom-nav-selection" aria-hidden="true"></span>
     <button class="bottom-nav-item" type="button" data-tab-target="home">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 9-8 9 8"/><path d="M5.5 10v10h13V10"/><path d="M9.5 20v-6h5v6"/></svg>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 3l8.5 7.5"/><path d="M5.5 9.5v9.2c0 1.1.9 2 2 2h9c1.1 0 2-.9 2-2V9.5"/><path d="M9.5 20.5v-6.2c0-1.1.9-2 2-2h1c1.1 0 2 .9 2 2v6.2"/></svg>
       <span>Главная</span>
     </button>
     <button class="bottom-nav-item" type="button" data-tab-target="search">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m14.5 14.5 4 4"/></svg>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m15.1 15.1 4.9 4.9"/></svg>
       <span>Поиск</span>
     </button>
     <button class="bottom-nav-item active" type="button" data-tab-target="library">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2.7" y="5.2" width="18.6" height="13.6" rx="3"/><circle cx="8" cy="12" r="2.7"/><circle cx="16" cy="12" r="2.7"/><path d="M10.7 12h2.6M6.6 7.4h10.8M6.6 16.6h10.8"/><circle cx="8" cy="12" r=".7" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r=".7" fill="currentColor" stroke="none"/></svg>
       <span>Медиатека</span>
     </button>
     <button class="bottom-nav-item" type="button" data-tab-target="settings">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.7 3.2 10.1 2h3.8l.4 1.2a7.6 7.6 0 0 1 1.8.75l1.2-.5 2.7 2.7-.5 1.2c.32.56.57 1.16.75 1.78L22 9.5v3.8l-1.2.4a7.6 7.6 0 0 1-.75 1.8l.5 1.2-2.7 2.7-1.2-.5c-.56.32-1.16.57-1.78.75L14.4 21h-3.8l-.4-1.2a7.6 7.6 0 0 1-1.8-.75l-1.2.5-2.7-2.7.5-1.2a7.6 7.6 0 0 1-.75-1.78L3 13.3V9.5l1.2-.4c.18-.62.43-1.22.75-1.78l-.5-1.2 2.7-2.7 1.2.5c.56-.32 1.16-.57 1.78-.75Z"/><circle cx="12" cy="11.4" r="3.2"/></svg>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5 17 7M7 17l-1.5 1.5"/><circle cx="12" cy="12" r="7.1"/></svg>
       <span>Настройки</span>
     </button>
   </nav>
@@ -322,7 +323,9 @@
         </svg>
       </button>
     </div>
-    <div class="mini-progress" aria-hidden="true"><span id="miniProgress"></span></div>
+    <div class="mini-progress" aria-hidden="true">
+      <div class="mini-waveform" id="miniWaveform" aria-hidden="true"></div>
+    </div>
   </section>
 
   <section class="now-playing" id="nowPlaying" hidden aria-label="Сейчас играет">
@@ -391,6 +394,7 @@
     </div>
 
     <div class="np-progress">
+      <div class="np-waveform" id="npWaveform" aria-hidden="true"></div>
       <input id="npSeek" class="np-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Перемотка">
       <div class="np-times">
         <span id="npCur">0:00</span>
@@ -763,6 +767,8 @@
   <script src="./search-ranking.js" defer></script>
   <script src="./worker-transport.js" defer></script>
   <script src="./lyrics.js" defer></script>
+  <script src="./player-motion.js" defer></script>
+  <script src="./hitmo-audio.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./plugins/video-to-mp3/plugin.js" defer></script>
 </body>

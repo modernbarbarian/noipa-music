@@ -1,7 +1,7 @@
 /* Кэш оболочки приложения. Музыка хранится отдельно — в IndexedDB,
    поэтому service worker её не кэширует.
    После изменения файлов поднимите версию, иначе iPhone покажет старую. */
-const CACHE = 'music-player-v65';
+const CACHE = 'music-player-v69';
 
 const ASSETS = [
   './',
@@ -10,6 +10,8 @@ const ASSETS = [
   './search-ranking.js',
   './worker-transport.js',
   './lyrics.js',
+  './player-motion.js',
+  './hitmo-audio.js',
   './app.js',
   './manifest.webmanifest',
   './manifest-blue.webmanifest',

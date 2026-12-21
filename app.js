@@ -288,7 +288,7 @@ const fileInput = document.getElementById('fileInput');
 
 const miniPlayer = document.getElementById('player');
 const miniArt = document.getElementById('miniArt');
-const miniProgress = document.getElementById('miniProgress');
+const miniWaveform = document.getElementById('miniWaveform');
 const playerTitle = document.getElementById('pTitle');
 const playerArtist = document.getElementById('pArtist');
 const playBtn = document.getElementById('playBtn');
@@ -300,7 +300,7 @@ const npArt = document.getElementById('npArt');
 const npTitle = document.getElementById('npTitle');
 const npArtist = document.getElementById('npArtist');
 const npSeek = document.getElementById('npSeek');
-const npProgress = npSeek?.closest('.np-progress') || null;
+const npWaveform = document.getElementById('npWaveform');
 const npCur = document.getElementById('npCur');
 const npRemain = document.getElementById('npRemain');
 const npPlay = document.getElementById('npPlay');
@@ -743,6 +743,39 @@ function renderQuickSongs() {
   updateQuickPlayButtons(!audio.paused);
 }
 
+let nativeBackEntries = [];
+
+function pushNativeBack(id, action) {
+  nativeBackEntries = nativeBackEntries.filter((entry) => entry.id !== id);
+  nativeBackEntries.push({ id, action });
+  try {
+    history.pushState({ noipaBack: id }, '', location.href);
+  } catch (_) { /* file:// and restricted contexts */ }
+}
+
+function removeNativeBack(id) {
+  nativeBackEntries = nativeBackEntries.filter((entry) => entry.id !== id);
+}
+
+function popNativeBack() {
+  const entry = nativeBackEntries[nativeBackEntries.length - 1];
+  if (!entry) return false;
+  nativeBackEntries.pop();
+  entry.action();
+  return true;
+}
+
+function syncBottomNavSelection(tabName) {
+  const nav = document.getElementById('bottomNav');
+  const selection = nav?.querySelector('.bottom-nav-selection');
+  const activeItem = nav?.querySelector(`[data-tab-target="${tabName}"]`);
+  if (!selection || !activeItem || !nav) return;
+
+  const itemRect = activeItem.getBoundingClientRect();
+  const navRect = nav.getBoundingClientRect();
+  selection.style.transform = `translate3d(${itemRect.left - navRect.left - 6}px, 0, 0)`;
+}
+
 function setActiveTab(tabName) {
   document.querySelectorAll('[data-tab]').forEach((tab) => {
     tab.hidden = tab.dataset.tab !== tabName;
@@ -750,6 +783,7 @@ function setActiveTab(tabName) {
   document.querySelectorAll('[data-tab-target]').forEach((button) => {
     button.classList.toggle('active', button.dataset.tabTarget === tabName);
   });
+  requestAnimationFrame(() => syncBottomNavSelection(tabName));
 
   const topTitle = document.querySelector('.topbar .titles h1');
   const titles = { home: 'Главная', search: 'Поиск', library: 'Медиатека', settings: 'Настройки' };
@@ -807,7 +841,11 @@ async function loadLibrary() {
     showToast(t('mediaError'));
   }
 
-  state.tracks.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
+  state.tracks.sort((a, b) => {
+    const aTime = Number.isFinite(a.addedAt) ? a.addedAt : 0;
+    const bTime = Number.isFinite(b.addedAt) ? b.addedAt : 0;
+    return bTime - aTime;
+  });
 
   if (state.currentId && !getTrack(state.currentId)) {
     resetPlayback();
@@ -817,6 +855,487 @@ async function loadLibrary() {
 }
 
 /* ================= Плеер ================= */
+
+/* ---------- Визуализация прогресса ---------- */
+
+const playerMotion = globalThis.NoipaPlayerMotion;
+const PV_FULL_BARS = playerMotion.FULL_BARS;
+const PV_MINI_BARS = playerMotion.MINI_BARS;
+const PV_RESTING_SCALE = 0.16;
+const PV_ACTIVE_BASE = playerMotion.ACTIVE_BASE;
+const PV_ACTIVE_RANGE = playerMotion.ACTIVE_RANGE;
+const PV_SETTLE_MS = 140;
+const PV_ATTACK = playerMotion.ATTACK;
+const PV_RELEASE = playerMotion.RELEASE;
+const PV_ANALYSER_SMOOTHING = 0.76;
+const PV_MAX_DRIFT_SECONDS = 0.25;
+
+function createProgressBarBank(host, count, seed) {
+  if (!host) return null;
+  const fragment = document.createDocumentFragment();
+  const bars = [];
+  for (let index = 0; index < count; index += 1) {
+    const bar = document.createElement('span');
+    bar.className = 'pv-bar';
+    bar.style.transform = `scaleY(${PV_RESTING_SCALE})`;
+    fragment.appendChild(bar);
+    bars.push(bar);
+  }
+  host.replaceChildren(fragment);
+  return { host, bars, levels: new Float32Array(count), lastPlayedCount: -1, seed };
+}
+
+function isAnalyzableSource(source) {
+  if (!source) return false;
+  try {
+    const url = new URL(source, window.location.href);
+    if (url.protocol === 'blob:' || url.protocol === 'data:') return true;
+    if (url.protocol === 'file:' && window.location.protocol === 'file:') return true;
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === window.location.origin;
+  } catch (_) {
+    return false;
+  }
+}
+
+function initProgressVisualizer() {
+  const reducedMotionQuery = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  let reducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  const fullBank = createProgressBarBank(npWaveform, PV_FULL_BARS, 0.17);
+  const miniBank = createProgressBarBank(miniWaveform, PV_MINI_BARS, 0.63);
+  const banks = [fullBank, miniBank].filter(Boolean);
+  const fullLevels = fullBank ? fullBank.levels : new Float32Array(PV_FULL_BARS);
+  const miniLevels = miniBank ? miniBank.levels : new Float32Array(PV_MINI_BARS);
+  let companion = null;
+  let graph = null;
+  let analysisUnavailable = false;
+  let state = 'idle';
+  let runToken = 0;
+  let frameId = 0;
+  let settleTimer = 0;
+  let lastFrameAt = 0;
+
+  function stopAnimation() {
+    if (frameId) {
+      cancelAnimationFrame(frameId);
+      frameId = 0;
+    }
+  }
+
+  function clearSettleTimer() {
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = 0;
+    }
+  }
+
+  function setSettling(active) {
+    banks.forEach((bank) => bank.host.classList.toggle('is-settling', active));
+  }
+
+  function pauseCompanion() {
+    if (!companion) return;
+    try { companion.pause(); } catch (_) { /* companion может быть ещё не готов */ }
+  }
+
+  function getCompanion() {
+    if (!companion) {
+      companion = new Audio();
+      companion.preload = 'auto';
+      companion.setAttribute('aria-hidden', 'true');
+      companion.addEventListener('error', () => {
+        if (state === 'starting' || state === 'reactive') showStatic('static-fallback');
+      });
+    }
+    return companion;
+  }
+
+  function resetCompanion() {
+    if (!companion) return;
+    pauseCompanion();
+    try {
+      companion.removeAttribute('src');
+      companion.load();
+    } catch (_) { /* сброс необязателен */ }
+  }
+
+  function getAudioSource() {
+    return audio.getAttribute('src') || '';
+  }
+
+  function isAudible() {
+    return !audio.paused && !audio.ended && !audio.muted && audio.volume > 0;
+  }
+
+  function getSafeRate() {
+    const rate = Number(audio.playbackRate);
+    return Number.isFinite(rate) && rate > 0 ? rate : 1;
+  }
+
+  function ensureGraph() {
+    if (graph) return graph;
+    if (analysisUnavailable) throw new Error('Audio analysis unavailable');
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextCtor) {
+      analysisUnavailable = true;
+      throw new Error('Web Audio unavailable');
+    }
+    let context = null;
+    try {
+      context = new AudioContextCtor();
+      const sourceNode = context.createMediaElementSource(getCompanion());
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = PV_ANALYSER_SMOOTHING;
+      const gainNode = context.createGain();
+      gainNode.gain.value = 0;
+      sourceNode.connect(analyser);
+      analyser.connect(gainNode);
+      gainNode.connect(context.destination);
+      graph = {
+        context,
+        sourceNode,
+        analyser,
+        gainNode,
+        frequencyData: new Uint8Array(analyser.frequencyBinCount),
+      };
+      return graph;
+    } catch (error) {
+      analysisUnavailable = true;
+      try {
+        const closing = context && context.close ? context.close() : null;
+        if (closing && closing.catch) closing.catch(() => {});
+      } catch (_) { /* контекст уже закрыт */ }
+      throw error;
+    }
+  }
+
+  function syncPlayedBars(bank, ratio) {
+    if (!bank) return;
+    const safeRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+    const nextCount = Math.round(safeRatio * bank.bars.length);
+    const previousCount = bank.lastPlayedCount;
+    if (nextCount === previousCount) return;
+    const from = previousCount < 0 ? 0 : Math.min(previousCount, nextCount);
+    const to = previousCount < 0 ? bank.bars.length : Math.max(previousCount, nextCount);
+    for (let index = from; index < to; index += 1) {
+      bank.bars[index].classList.toggle('is-played', index < nextCount);
+    }
+    bank.lastPlayedCount = nextCount;
+  }
+
+  function setProgress(ratio) {
+    const safeRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+    syncPlayedBars(fullBank, safeRatio);
+    syncPlayedBars(miniBank, safeRatio);
+    return safeRatio;
+  }
+
+  function showStatic(nextState = 'static-fallback') {
+    runToken += 1;
+    stopAnimation();
+    clearSettleTimer();
+    setSettling(false);
+    pauseCompanion();
+    banks.forEach((bank) => {
+      bank.levels.fill(0);
+      bank.bars.forEach((bar, index) => {
+        bar.style.transform = `scaleY(${playerMotion.staticWaveformScale(bank.seed, index).toFixed(3)})`;
+      });
+    });
+    state = nextState;
+  }
+
+  function settleResting() {
+    runToken += 1;
+    stopAnimation();
+    clearSettleTimer();
+    pauseCompanion();
+    banks.forEach((bank) => {
+      bank.host.classList.add('is-settling');
+      bank.levels.fill(0);
+      bank.bars.forEach((bar) => {
+        bar.style.transform = `scaleY(${PV_RESTING_SCALE})`;
+      });
+    });
+    state = 'resting';
+    if (!banks.length) return;
+    settleTimer = setTimeout(() => {
+      settleTimer = 0;
+      if (state === 'resting') setSettling(false);
+    }, PV_SETTLE_MS);
+  }
+
+  function updateBankLevels(bank, levels, frequencyData, elapsed) {
+    if (!bank) return;
+    const count = levels.length;
+    const binCount = frequencyData.length;
+    const usableBins = Math.max(2, Math.floor(binCount * 0.72));
+    const minLog = Math.log(1);
+    const maxLog = Math.log(usableBins);
+    const attack = 1 - Math.pow(1 - PV_ATTACK, elapsed * 60);
+    const release = 1 - Math.pow(1 - PV_RELEASE, elapsed * 60);
+    for (let index = 0; index < count; index += 1) {
+      const startRatio = index / count;
+      const endRatio = (index + 1) / count;
+      const fromBin = Math.min(usableBins - 1, Math.floor(Math.exp(minLog + (maxLog - minLog) * startRatio)));
+      const toBin = Math.max(fromBin + 1, Math.ceil(Math.exp(minLog + (maxLog - minLog) * endRatio)));
+      let sum = 0;
+      let peak = 0;
+      for (let bin = fromBin; bin < toBin && bin < binCount; bin += 1) {
+        const value = frequencyData[bin] / 255;
+        sum += value;
+        if (value > peak) peak = value;
+      }
+      const bins = Math.max(1, Math.min(toBin, binCount) - fromBin);
+      const tilt = 1 + 0.16 * (index / Math.max(1, count - 1));
+      const rawLevel = Math.min(1, Math.max(0, ((sum / bins) * 0.65 + peak * 0.35) * tilt));
+      const target = playerMotion.shapeWaveformTarget(rawLevel);
+      const current = levels[index];
+      const blend = target > current ? attack : release;
+      const next = current + (target - current) * blend;
+      levels[index] = next;
+      bank.bars[index].style.transform = `scaleY(${playerMotion.visualizerBarScale(next).toFixed(3)})`;
+    }
+  }
+
+  function syncCompanionPlaybackState() {
+    if (!companion || state === 'idle') return;
+    try { companion.playbackRate = getSafeRate(); } catch (_) { /* rate может не поддерживаться */ }
+    if (companion.readyState >= 1) {
+      try {
+        const target = Number(audio.currentTime);
+        if (Number.isFinite(target) && target >= 0) companion.currentTime = target;
+      } catch (_) { /* перемотка ещё недоступна */ }
+    }
+  }
+
+  function renderReactiveFrame(timestamp) {
+    if (state !== 'reactive' || !graph) return;
+    const { context, analyser, frequencyData } = graph;
+    if (context.state !== 'running') {
+      showStatic('static-fallback');
+      return;
+    }
+    if (audio.paused || audio.ended) {
+      settleResting();
+      return;
+    }
+    if (audio.muted || audio.volume <= 0) {
+      settleResting();
+      return;
+    }
+    if (!companion || companion.paused) {
+      showStatic('static-fallback');
+      return;
+    }
+
+    const elapsed = lastFrameAt ? Math.min(0.1, Math.max(0.008, (timestamp - lastFrameAt) / 1000)) : 1 / 60;
+    lastFrameAt = timestamp;
+    analyser.getByteFrequencyData(frequencyData);
+    updateBankLevels(fullBank, fullLevels, frequencyData, elapsed);
+    updateBankLevels(miniBank, miniLevels, frequencyData, elapsed);
+
+    if (companion.readyState >= 1) {
+      const target = Number(audio.currentTime);
+      if (Number.isFinite(target) && target >= 0 && Math.abs(companion.currentTime - target) > PV_MAX_DRIFT_SECONDS) {
+        try { companion.currentTime = target; } catch (_) { /* повторная попытка на следующем кадре */ }
+      }
+      const rate = getSafeRate();
+      if (Math.abs((companion.playbackRate || 1) - rate) > 0.01) {
+        try { companion.playbackRate = rate; } catch (_) { /* rate не поддерживается */ }
+      }
+    }
+  }
+
+  function startReactiveLoop() {
+    if (frameId) return;
+    const frame = (timestamp) => {
+      frameId = 0;
+      if (state !== 'reactive') return;
+      try {
+        renderReactiveFrame(timestamp);
+      } catch (error) {
+        console.warn('Визуализация прогресса недоступна', error);
+        showStatic('static-fallback');
+        return;
+      }
+      if (state === 'reactive' && !frameId) frameId = requestAnimationFrame(frame);
+    };
+    frameId = requestAnimationFrame(frame);
+  }
+
+  function syncCompanionSource(source) {
+    const target = getCompanion();
+    if (target.getAttribute('src') !== source) {
+      target.src = source;
+      try { target.load(); } catch (_) { /* загрузка начнётся автоматически */ }
+    }
+    target.playbackRate = getSafeRate();
+    return target;
+  }
+
+  async function startAnalysis() {
+    const token = ++runToken;
+    stopAnimation();
+    clearSettleTimer();
+    setSettling(false);
+    state = 'starting';
+    try {
+      if (reducedMotion) {
+        showStatic('static-fallback');
+        return;
+      }
+      const source = getAudioSource();
+      if (!isAnalyzableSource(source)) {
+        showStatic('static-fallback');
+        return;
+      }
+      if (!isAudible()) {
+        settleResting();
+        return;
+      }
+      const audioGraph = ensureGraph();
+      if (audioGraph.context.state !== 'running') await audioGraph.context.resume();
+      if (token !== runToken) return;
+      if (audioGraph.context.state !== 'running') {
+        showStatic('static-fallback');
+        return;
+      }
+      if (reducedMotion || !isAnalyzableSource(getAudioSource())) {
+        showStatic('static-fallback');
+        return;
+      }
+      if (!isAudible()) {
+        settleResting();
+        return;
+      }
+
+      const target = syncCompanionSource(getAudioSource());
+      const syncPosition = () => {
+        if (token !== runToken || target.readyState < 1) return;
+        try {
+          const position = Number(audio.currentTime);
+          if (Number.isFinite(position) && position >= 0) target.currentTime = position;
+        } catch (_) { /* метаданные ещё не применены */ }
+      };
+      if (target.readyState >= 1) syncPosition();
+      else target.addEventListener('loadedmetadata', syncPosition, { once: true });
+      try {
+        await target.play();
+      } finally {
+        target.removeEventListener('loadedmetadata', syncPosition);
+      }
+      if (token !== runToken) return;
+      if (reducedMotion || !isAnalyzableSource(getAudioSource())) {
+        showStatic('static-fallback');
+        return;
+      }
+      if (!isAudible()) {
+        settleResting();
+        return;
+      }
+      if (!companion || companion.paused) {
+        showStatic('static-fallback');
+        return;
+      }
+      syncPosition();
+      state = 'reactive';
+      startReactiveLoop();
+    } catch (error) {
+      if (token !== runToken) return;
+      console.warn('Визуализация прогресса недоступна', error);
+      showStatic('static-fallback');
+    }
+  }
+
+  function handlePlay() {
+    try {
+      if (reducedMotion || !isAnalyzableSource(getAudioSource())) {
+        showStatic('static-fallback');
+        return;
+      }
+      if (!isAudible()) {
+        settleResting();
+        return;
+      }
+      void startAnalysis();
+    } catch (error) {
+      console.warn('Визуализация прогресса недоступна', error);
+      showStatic('static-fallback');
+    }
+  }
+
+  function handlePause() {
+    if (state === 'reactive' || state === 'starting') settleResting();
+  }
+
+  function handleEnded() {
+    setProgress(0);
+    if (reducedMotion) {
+      showStatic('static-fallback');
+      return;
+    }
+    settleResting();
+  }
+
+  function handleEmptied() {
+    if (getAudioSource()) return;
+    resetCompanion();
+    setProgress(0);
+    showStatic('idle');
+  }
+
+  function handleVolumeChange() {
+    if (audio.muted || audio.volume <= 0) {
+      if (state === 'reactive' || state === 'starting') settleResting();
+      return;
+    }
+    if (!audio.paused && !audio.ended && state === 'resting') void startAnalysis();
+  }
+
+  function handleSeeked() {
+    syncCompanionPlaybackState();
+  }
+
+  function handleRateChange() {
+    syncCompanionPlaybackState();
+  }
+
+  function setReducedMotion(matches) {
+    const next = Boolean(matches);
+    if (next === reducedMotion) return;
+    reducedMotion = next;
+    if (reducedMotion) {
+      showStatic('static-fallback');
+      return;
+    }
+    if (!audio.paused && !audio.ended && (state === 'static-fallback' || state === 'idle')) handlePlay();
+  }
+
+  if (reducedMotionQuery) {
+    const onReducedMotionChange = (event) => setReducedMotion(event.matches);
+    if (typeof reducedMotionQuery.addEventListener === 'function') {
+      reducedMotionQuery.addEventListener('change', onReducedMotionChange);
+    } else if (typeof reducedMotionQuery.addListener === 'function') {
+      reducedMotionQuery.addListener(onReducedMotionChange);
+    }
+  }
+
+  audio.addEventListener('play', handlePlay);
+  audio.addEventListener('pause', handlePause);
+  audio.addEventListener('ended', handleEnded);
+  audio.addEventListener('emptied', handleEmptied);
+  audio.addEventListener('volumechange', handleVolumeChange);
+  audio.addEventListener('seeked', handleSeeked);
+  audio.addEventListener('ratechange', handleRateChange);
+
+  showStatic(reducedMotion ? 'static-fallback' : 'idle');
+  return { setProgress, setReducedMotion };
+}
+
+const progressVisualizer = initProgressVisualizer();
 
 function setPlayingUI(playing) {
   [playBtn, npPlay].forEach((button) => {
@@ -833,12 +1352,8 @@ function updateSeekUI(current, duration) {
   const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const ratio = safeDuration ? Math.min(Math.max(current / safeDuration, 0), 1) : 0;
 
-  const percent = `${ratio * 100}%`;
-
   npSeek.value = String(Math.round(ratio * 1000));
-  npSeek.style.setProperty('--p', percent);
-  npProgress?.style.setProperty('--p', percent);
-  miniProgress.style.width = percent;
+  progressVisualizer.setProgress(ratio);
   npCur.textContent = formatTime(current);
   npRemain.textContent = `-${formatTime(Math.max(0, safeDuration - current))}`;
 }
@@ -3182,6 +3697,7 @@ function renderUniHistory() {
 function openUni() {
   if (!uniSheet) return;
   uniSheet.hidden = false;
+  pushNativeBack('uni-search', closeUni);
   document.body.classList.add('zaycev-open');
   document.body.classList.add('search-open');
   uniInput?.blur();
@@ -3190,6 +3706,7 @@ function openUni() {
 
 function closeUni() {
   if (!uniSheet) return;
+  removeNativeBack('uni-search');
   uniSheet.hidden = true;
   document.body.classList.remove('zaycev-open');
   document.body.classList.remove('search-open');
@@ -4047,14 +4564,71 @@ function maybeLoadMoreUni() {
 async function playUniTrack(track) {
   setUniState('Загружаем…', 'loading');
   try {
-    const audioUrl = await fetchUniAudioUrl(track, null, 'play');
-    if (!audioUrl) {
+    let candidates = [];
+    const hitmoHelper = globalThis.NoipaHitmoAudio;
+    const isHitmoLike = hitmoHelper?.isHitmoLikeTrack
+      ? hitmoHelper.isHitmoLikeTrack(track)
+      : Boolean(track.source === 'Hitmo' || track.sourceName === 'Hitmo'
+          || track.source === 'HitmoX' || track.sourceName === 'HitmoX'
+          || track.hitmoTrackId);
+
+    if (isHitmoLike) {
+      const base = await resolveUniWorkerBase();
+      candidates = hitmoHelper.buildAudioCandidates(track, { workerBase: base, prefer: 'play' });
+    } else {
+      const audioUrl = await fetchUniAudioUrl(track, null, 'play');
+      if (audioUrl) candidates = [{ kind: 'direct', url: audioUrl, source: track.source }];
+    }
+
+    if (!candidates.length) {
       setUniState(
         IS_RU ? 'Этот трек сейчас недоступен для прослушивания' : 'This track is currently unavailable for playback',
         'error',
       );
       return;
     }
+
+    let audioUrl = '';
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.src = candidate.url;
+        audio.load();
+
+        const timeoutMs = candidate.kind === 'direct' && hitmoHelper
+          ? hitmoHelper.DIRECT_PLAY_TIMEOUT_MS
+          : 15000;
+        await Promise.race([
+          audio.play(),
+          new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('audio playback timeout')), timeoutMs);
+            const clear = () => clearTimeout(timer);
+            audio.addEventListener('playing', clear, { once: true });
+          }),
+        ]);
+        audioUrl = candidate.url;
+        break;
+      } catch (error) {
+        lastError = error;
+        audio.pause();
+      }
+    }
+
+    if (!audioUrl) {
+      if (track.source === 'HitmoX' || track.sourceName === 'HitmoX') {
+        const fallbackUrl = await findUniFallbackAudioUrl(track, null, 'play');
+        if (fallbackUrl) {
+          audio.src = fallbackUrl;
+          audio.load();
+          await audio.play();
+          audioUrl = fallbackUrl;
+        }
+      }
+    }
+
+    if (!audioUrl) throw lastError || new Error('could not load track');
 
     const id = `uni-${Date.now()}`;
     const record = {
@@ -4080,21 +4654,9 @@ async function playUniTrack(track) {
       downloadAvailable: track.downloadAvailable,
     };
 
-    // Прослушивание не добавляет трек в медиатеку и не требует IndexedDB:
-    // локальный файл появляется только после явного «Скачать».
-    audio.pause();
-    audio.src = audioUrl;
-    audio.load();
     loadedTrackId = id;
     state.currentId = id;
     renderPlayer(record);
-
-    try {
-      await audio.play();
-    } catch (error) {
-      audio.pause();
-      throw error;
-    }
     setUniState('Слушаем', 'success');
     closeUni();
   } catch (error) {
@@ -4119,6 +4681,8 @@ function isHitmoWorkerAudioUrl(url) {
 }
 
 function directHitmoAudioUrl(track) {
+  const helper = globalThis.NoipaHitmoAudio;
+  if (helper?.directAudioUrl) return helper.directAudioUrl(track, 'download');
   const isHitmo = track && (track.source === 'Hitmo' || track.sourceName === 'Hitmo');
   if (!isHitmo || track.hitmoXSourceUrl) return '';
   return String(track.downloadUrl || track.playUrl || '');
@@ -4254,16 +4818,73 @@ async function downloadUniTrack(track, button = null) {
 
   let insertedId = '';
   try {
-    const audioUrl = await fetchUniAudioUrl(track, abort.signal, 'download');
-    if (!audioUrl) {
-      setUniState(
-        IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download',
-        'error',
-      );
-      return;
+    let result = null;
+    let audioUrl = '';
+    const helper = globalThis.NoipaHitmoAudio;
+    const isHitmoLike = helper?.isHitmoLikeTrack
+      ? helper.isHitmoLikeTrack(track)
+      : Boolean(track.source === 'Hitmo' || track.sourceName === 'Hitmo'
+          || track.source === 'HitmoX' || track.sourceName === 'HitmoX'
+          || track.hitmoTrackId);
+
+    if (isHitmoLike) {
+      const base = await resolveUniWorkerBase();
+      const candidates = helper?.buildDownloadCandidates
+        ? helper.buildDownloadCandidates(track, { workerBase: base })
+        : [];
+      let lastError = null;
+      for (const candidate of candidates) {
+        try {
+          audioUrl = candidate.url;
+          result = await fetchAudioBlobWithStallTimeout(
+            candidate.url,
+            abort.signal,
+            5000,
+            candidate.kind === 'direct'
+              ? (helper?.DIRECT_DOWNLOAD_CONNECT_TIMEOUT_MS || 6000)
+              : 10000,
+          );
+          break;
+        } catch (error) {
+          if (abort.signal.aborted || error?.name === 'AbortError') throw error;
+          lastError = error;
+        }
+      }
+
+      if (!result) {
+        if (track.source === 'HitmoX' || track.sourceName === 'HitmoX') {
+          const fallbackUrl = await findUniFallbackAudioUrl(track, abort.signal, 'download');
+          if (fallbackUrl) {
+            audioUrl = fallbackUrl;
+            result = await fetchUniAudioBlob(fallbackUrl, abort.signal, track);
+          }
+        }
+        if (!result) {
+          const directUrl = directHitmoAudioUrl(track);
+          if (directUrl) {
+            triggerDirectAudioDownload(directUrl);
+            setUniState(
+              IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
+              'success',
+            );
+            return;
+          }
+          throw lastError || new Error('could not download track');
+        }
+      }
+    } else {
+      audioUrl = await fetchUniAudioUrl(track, abort.signal, 'download');
+      if (!audioUrl) {
+        setUniState(
+          IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download',
+          'error',
+        );
+        return;
+      }
+      result = await fetchUniAudioBlob(audioUrl, abort.signal, track);
     }
 
-    const result = await fetchUniAudioBlob(audioUrl, abort.signal, track);
+    if (!result) throw new Error('could not download track');
     if (result.directDownload) {
       setUniState(
         IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
@@ -4441,34 +5062,34 @@ async function findUniFallbackAudioUrl(track, signal = null, prefer = 'download'
 }
 
 async function fetchUniAudioUrl(track, signal = null, prefer = 'download', options = {}) {
-  // Hitmo / HitmoX: только через Worker; прямые CDN-ссылки не проходят CORS.
+  const helper = globalThis.NoipaHitmoAudio;
   const isHitmoXLike = track.source === 'HitmoX' || track.sourceName === 'HitmoX';
-  const isHitmoLike = track.source === 'Hitmo' || track.sourceName === 'Hitmo'
-    || isHitmoXLike || track.hitmoTrackId;
+  const isHitmoLike = helper?.isHitmoLikeTrack
+    ? helper.isHitmoLikeTrack(track)
+    : (track.source === 'Hitmo' || track.sourceName === 'Hitmo'
+      || isHitmoXLike || track.hitmoTrackId);
+
   if (isHitmoLike) {
+    const base = await resolveUniWorkerBase();
+    const candidates = prefer === 'play'
+      ? (helper?.buildAudioCandidates ? helper.buildAudioCandidates(track, { workerBase: base, prefer: 'play' }) : [])
+      : (helper?.buildDownloadCandidates ? helper.buildDownloadCandidates(track, { workerBase: base }) : []);
+
+    if (prefer === 'play') {
+      const direct = candidates.find((candidate) => candidate.kind === 'direct');
+      if (direct) return direct.url;
+      return candidates.find((candidate) => candidate.kind === 'proxy')?.url || null;
+    }
+
+    // Download: без HEAD-префлайта. Прямой fetch пытается downloadUniTrack ниже;
+    // если кандидатов нет и это HitmoX — сохраняем существующий поиск эквивалентов.
+    if (options.allowHitmoXFallback === false && isHitmoXLike) return null;
+    const direct = candidates.find((candidate) => candidate.kind === 'direct');
+    if (direct) return direct.url;
+    if (candidates.length) return candidates.find((candidate) => candidate.kind === 'proxy')?.url || null;
     if (isHitmoXLike) {
       if (options.allowHitmoXFallback === false) return null;
-      // Аудиохост HitmoX (ru.hitmox.net) недоступен: ищем эквивалент в рабочих каталогах.
       return await findUniFallbackAudioUrl(track, signal, prefer);
-    }
-    const target = prefer === 'play'
-      ? (track.playUrl || track.downloadUrl || '')
-      : (track.downloadUrl || track.playUrl || '');
-    if (!target) return null;
-    const base = await resolveUniWorkerBase();
-    const workerUrl = `${base}/hitmo-download?url=${encodeURIComponent(target)}`;
-    // Для play не делаем HEAD-проверку: <audio> сам стримит, и лишний
-    // запрос на Worker только задерживает воспроизведение.
-    if (prefer === 'play') return workerUrl;
-    // Download: HEAD-проверка порта, при сбое — пере-разрешка.
-    try {
-      await fetchWithTimeout(workerUrl, { method: 'HEAD', credentials: 'omit', signal }, 4000);
-      return workerUrl;
-    } catch (error) {
-      if (error?.name === 'AbortError') throw error;
-      uniWorkerResolver().invalidate();
-      const retryBase = await resolveUniWorkerBase(true);
-      return `${retryBase || base}/hitmo-download?url=${encodeURIComponent(target)}`;
     }
   }
   // Zaycev: используем существующий получение ссылки на скачивание
@@ -4922,10 +5543,12 @@ function updateAboutInfo() {
 function openSimpleSheet(sheet) {
   if (!sheet) return;
   sheet.hidden = false;
+  pushNativeBack(`sheet:${sheet.id}`, () => closeSimpleSheet(sheet));
 }
 
 function closeSimpleSheet(sheet) {
   if (!sheet) return;
+  removeNativeBack(`sheet:${sheet.id}`);
   sheet.hidden = true;
 }
 
@@ -4989,6 +5612,7 @@ function openRenameTrackSheet(trackId) {
   input.value = track.title || track.name || '';
   if (artistInput) artistInput.value = track.artist || '';
   sheet.hidden = false;
+  pushNativeBack('rename-track', closeRenameTrackSheet);
   document.body.classList.add('rename-track-open');
   syncRenameVisualViewport();
   requestAnimationFrame(() => {
@@ -4998,6 +5622,7 @@ function openRenameTrackSheet(trackId) {
 }
 
 function closeRenameTrackSheet() {
+  removeNativeBack('rename-track');
   const sheet = document.getElementById('renameTrackSheet');
   if (sheet) {
     sheet.hidden = true;
@@ -5040,8 +5665,13 @@ function bindEvents() {
   if (songsEntry) songsEntry.addEventListener('click', () => {
     libraryView = 'songs';
     renderLibrary();
+    pushNativeBack('library-songs', () => {
+      libraryView = 'overview';
+      renderLibrary();
+    });
   });
   if (songsBack) songsBack.addEventListener('click', () => {
+    removeNativeBack('library-songs');
     libraryView = 'overview';
     renderLibrary();
   });
@@ -5206,7 +5836,17 @@ function bindEvents() {
     if (target.closest('.np-inline-body, .np-inline-source-wrap, .np-progress, .np-art, .np-art-wrap, button, input')) return;
     const rect = nowPlaying.getBoundingClientRect();
     if (event.clientY - rect.top > Math.max(180, rect.height * 0.28)) return;
-    npSwipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId, offsetY: 0, valid: true };
+    npSwipeStart = {
+      x: event.clientX,
+      y: event.clientY,
+      id: event.pointerId,
+      offsetY: 0,
+      valid: true,
+      thresholdReached: false,
+      velocityY: 0,
+      lastY: event.clientY,
+      lastAt: event.timeStamp,
+    };
     try { nowPlaying.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
   }, { passive: true });
   nowPlaying.addEventListener('pointermove', (event) => {
@@ -5218,6 +5858,7 @@ function bindEvents() {
       snapNowPlayingBack();
       return;
     }
+    playerMotion.sampleSwipeVelocity(npSwipeStart, event.clientY, event.timeStamp);
     if (dy < 4) return;
     event.preventDefault();
     npSwipeStart.offsetY = Math.max(0, dy);
@@ -5226,16 +5867,23 @@ function bindEvents() {
     nowPlaying.style.transform = `translate3d(0, ${Math.round(dy)}px, 0)`;
 
     const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    if (dy >= viewportHeight * 0.8) npSwipeStart.thresholdReached = true;
+    if (dy >= viewportHeight * playerMotion.SWIPE_MIDPOINT_RATIO) npSwipeStart.thresholdReached = true;
   }, { passive: false });
   nowPlaying.addEventListener('pointerup', (event) => {
     if (!npSwipeStart || event.pointerId !== npSwipeStart.id) return;
+    playerMotion.sampleSwipeVelocity(npSwipeStart, event.clientY, event.timeStamp);
     const dy = event.clientY - npSwipeStart.y;
     const dx = event.clientX - npSwipeStart.x;
     const offsetY = Math.max(0, dy);
     const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-    const reachedBottom = offsetY >= viewportHeight * 0.8 || npSwipeStart.thresholdReached;
-    if (npSwipeStart.valid && offsetY > 80 && Math.abs(dy) > Math.abs(dx) * 1.25 && reachedBottom) {
+    const decision = playerMotion.shouldCollapseSwipe({
+      offsetY,
+      viewportHeight,
+      velocityY: npSwipeStart.velocityY,
+      thresholdReached: npSwipeStart.thresholdReached,
+    });
+    const verticalSwipe = dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.25;
+    if (npSwipeStart.valid && verticalSwipe && decision.collapse) {
       collapseNowPlayingAnimated(offsetY);
     } else if (npSwipeStart.valid && offsetY > 4) {
       snapNowPlayingBack();
@@ -5497,6 +6145,11 @@ function bindEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
+    if (popNativeBack()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (iconSheet && !iconSheet.hidden) closeSimpleSheet(iconSheet);
     if (aboutSheet && !aboutSheet.hidden) closeSimpleSheet(aboutSheet);
     if (cacheSheet && !cacheSheet.hidden) closeSimpleSheet(cacheSheet);
@@ -5507,6 +6160,13 @@ function bindEvents() {
   });
 
   setActiveTab('library');
+  window.addEventListener('popstate', () => {
+    popNativeBack();
+  });
+  window.addEventListener('resize', () => {
+    const active = document.querySelector('[data-tab-target].active');
+    if (active) syncBottomNavSelection(active.dataset.tabTarget);
+  }, { passive: true });
 
   if ('serviceWorker' in navigator) {
     const swWasControlled = Boolean(navigator.serviceWorker.controller);
