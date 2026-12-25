@@ -5928,6 +5928,22 @@ function bindEvents() {
   const homeFeed = document.getElementById('homeFeed');
   if (homeFeed) {
     homeFeed.addEventListener('click', (event) => {
+      const recButton = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('button[data-rec-item-id]')
+        : null;
+      if (recButton && homeFeed.contains(recButton)) {
+        const recItemId = recButton.dataset.recItemId;
+        const recItem = homeRecommendationsState.renderedTracks.find((track) => (track.id || '') === recItemId);
+        if (recItem) {
+          if (recButton.classList.contains('primary')) {
+            void playRecommendationItem(recItem, recButton);
+          } else {
+            void addRecommendationItem(recItem, recButton);
+          }
+          return;
+        }
+      }
+
       const button = event.target && typeof event.target.closest === 'function'
         ? event.target.closest('button[data-home-action]')
         : null;
@@ -7428,7 +7444,7 @@ function renderHomeNoSeeds() {
 }
 
 function retryHomeRecommendations() {
-  void loadHomeRecommendations({ force: true });
+  void refreshRecommendationFeed({ force: true });
 }
 
 function renderHomeError() {
@@ -7530,6 +7546,454 @@ async function addHomeRecommendation(track, button) {
   }
 }
 
+/* ---- Multi-source recommendation orchestrator (feature 030) ---- */
+
+const REC_FEED_CACHE_KEY = 'noipa.recommendationsCache.v1';
+const REC_FEED_TTL_MS = 24 * 60 * 60 * 1000;
+const REC_SOURCE_TIMEOUT_MS = 30000;
+
+function getRecSources() {
+  const registry = globalThis.NoipaRecSourceRegistry;
+  return registry ? registry.loadSources() : [];
+}
+
+function buildRecSeeds() {
+  const tracks = Array.isArray(state.tracks) ? state.tracks : [];
+  // Top 5 artists by listening stats weight
+  const artistCounts = new Map();
+  for (const track of tracks) {
+    const name = String(track.artist || '').trim();
+    if (!name) continue;
+    const key = normalizeUniKey('', name);
+    const plays = (globalThis.NoipaListeningStats ? listeningStats[track.id] : 0) || 0;
+    artistCounts.set(name, (artistCounts.get(name) || 0) + Math.max(1, plays));
+  }
+  const sortedArtists = [...artistCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n]) => n);
+  // Keywords from track titles (top 3 distinct meaningful words)
+  const wordCounts = new Map();
+  for (const track of tracks.slice(0, 50)) {
+    const title = String(track.title || '').toLowerCase();
+    for (const word of title.split(/\s+/)) {
+      if (word.length > 3 && !['the','and','for','that','this','with'].includes(word)) {
+        wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
+      }
+    }
+  }
+  const keywords = [...wordCounts.entries()].sort((a,b) => b[1]-a[1]).slice(0,3).map(([w]) => w);
+  return { artists: sortedArtists, keywords, limit: 12 };
+}
+
+function fetchSourceWithTimeout(source, seeds, { timeoutMs = REC_SOURCE_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const workerBase = typeof resolveUniWorkerBase === 'function' ? resolveUniWorkerBase() : Promise.resolve('');
+  return workerBase.then((base) => {
+    // Bind fetch to worker base for HitmoX source; Jamendo uses direct fetch
+    const boundFetch = (url, opts) => {
+      // For HitmoX source URLs starting with /, prepend worker base
+      const resolvedUrl = url.startsWith('/') ? `${base}${url}` : url;
+      return globalThis.fetch(resolvedUrl, opts);
+    };
+    return source.fetchRecommendations(seeds, { fetch: boundFetch, signal: controller.signal, timeoutMs });
+  }).then((result) => {
+    clearTimeout(timeoutId);
+    return result || { items: [], meta: { ok: false, error: 'no_response' } };
+  }).catch((error) => {
+    clearTimeout(timeoutId);
+    if (error?.name === 'AbortError') return { items: [], meta: { ok: false, error: 'timeout' } };
+    return { items: [], meta: { ok: false, error: error?.message || 'error' } };
+  });
+}
+
+function dedupRecommendationItems(items) {
+  // items: Array<{...RecommendationItem, _sourcePriority: number}>
+  const seen = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const key = normalizeUniKey(item.artist, item.title);
+    if (!key || key === ':::') continue;
+    const existing = seen.get(key);
+    if (!existing) { seen.set(key, item); continue; }
+    // Prefer higher quality → canDownload → source priority
+    const newBetter = (Number(item.quality) > Number(existing.quality))
+      || (Number(item.quality) === Number(existing.quality) && item.canDownload && !existing.canDownload);
+    if (newBetter || (item._sourcePriority !== undefined && existing._sourcePriority !== undefined && item._sourcePriority < existing._sourcePriority)) {
+      seen.set(key, item);
+    }
+  }
+  return [...seen.values()];
+}
+
+function mergeSourceResults(results) {
+  // results: Array<{ source, items, ok, error }>
+  const allItems = [];
+  const failedSources = [];
+  results.forEach((result, index) => {
+    if (!result.ok || !Array.isArray(result.items)) {
+      if (result.source?.id) failedSources.push(result.source.id);
+      return;
+    }
+    for (const item of result.items) {
+      allItems.push({ ...item, _sourcePriority: index });
+    }
+  });
+  const deduped = dedupRecommendationItems(allItems);
+  return { items: deduped, failedSources };
+}
+
+function readRecFeedCache() {
+  try {
+    const raw = localStorage.getItem(REC_FEED_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.version !== 1) return null;
+    const age = Date.now() - (parsed.fetchedAt || 0);
+    if (age > REC_FEED_TTL_MS) return null;
+    return parsed;
+  } catch (_) { return null; }
+}
+
+function writeRecFeedCache(feed) {
+  try {
+    const toStore = {
+      version: 1,
+      fetchedAt: Date.now(),
+      items: (feed.items || []).map((item) => ({
+        ...item,
+        _sourcePriority: undefined,
+      })),
+      partial: Boolean(feed.partial),
+      failedSources: feed.failedSources || [],
+    };
+    localStorage.setItem(REC_FEED_CACHE_KEY, JSON.stringify(toStore));
+  } catch (_) {}
+}
+
+async function refreshRecommendationFeed(options = {}) {
+  const force = Boolean(options.force);
+  if (!isHomeTabActive()) return;
+  const sources = getRecSources();
+  if (!sources.length) {
+    // Fall back to existing single-source HitmoX path
+    void loadHomeRecommendations({ force });
+    return;
+  }
+
+  if (homeRecommendationsState.loading && !force) return;
+  if (homeRecommendationsState.controller) homeRecommendationsState.controller.abort();
+  const requestId = ++homeRecommendationsState.requestId;
+  const controller = new AbortController();
+  homeRecommendationsState.controller = controller;
+  homeRecommendationsState.loading = true;
+
+  const seeds = buildRecSeeds();
+
+  // Progressive: run all sources in parallel, merge as each resolves
+  const results = await Promise.allSettled(
+    sources.map((source) => fetchSourceWithTimeout(source, seeds, { timeoutMs: REC_SOURCE_TIMEOUT_MS }))
+  );
+
+  if (requestId !== homeRecommendationsState.requestId || controller.signal.aborted || !isHomeTabActive()) return;
+
+  // Merge results in source-priority order
+  const orderedResults = results.map((result, index) => ({
+    source: sources[index],
+    ok: result.status === 'fulfilled' ? result.value?.meta?.ok !== false : false,
+    items: result.status === 'fulfilled' ? result.value?.items || [] : [],
+    error: result.status === 'fulfilled' ? (result.value?.meta?.error || '') : (result.reason?.message || 'error'),
+  }));
+
+  const { items, failedSources } = mergeSourceResults(orderedResults);
+
+  if (requestId !== homeRecommendationsState.requestId || !isHomeTabActive()) return;
+
+  if (!items.length) {
+    homeRecommendationsState.loading = false;
+    if (homeRecommendationsState.controller === controller) homeRecommendationsState.controller = null;
+    if (failedSources.length && failedSources.length === sources.length) {
+      renderHomeError();
+    } else {
+      renderHomeNoResults(true);
+    }
+    return;
+  }
+
+  const feed = {
+    version: 1,
+    items,
+    partial: failedSources.length > 0,
+    failedSources,
+    fetchedAt: Date.now(),
+  };
+
+  writeRecFeedCache(feed);
+  homeRecommendationsState.loading = false;
+  if (homeRecommendationsState.controller === controller) homeRecommendationsState.controller = null;
+
+  // Render items as shelves (reuse existing rendering)
+  renderRecommendationItems(items, { partial: failedSources.length > 0 });
+}
+
+function renderRecommendationItems(items, options = {}) {
+  if (!homeFeedEl || !homeStateEl) return;
+  if (!items.length) {
+    renderHomeNoResults(options.failedSources?.length > 0 || false);
+    return;
+  }
+  // Group: artist items into "Because you listen to X" sections, rest into "Discover"
+  const artistSections = new Map();
+  const discoverItems = [];
+  for (const item of items) {
+    const artist = String(item.artist || '').trim();
+    const key = normalizeUniKey('', artist);
+    if (key && key !== '::: ' && artist.toLowerCase() !== 'hitmox' && artist.toLowerCase() !== 'hitmo') {
+      if (!artistSections.has(artist)) artistSections.set(artist, []);
+      artistSections.get(artist).push(item);
+    } else {
+      discoverItems.push(item);
+    }
+  }
+
+  homeStateEl.replaceChildren();
+  homeStateEl.hidden = true;
+  homeFeedEl.hidden = false;
+  homeFeedEl.removeAttribute('aria-busy');
+
+  const fragment = document.createDocumentFragment();
+  const renderedItems = [];
+
+  // Top 2 artist sections
+  let artistSectionCount = 0;
+  for (const [artist, items] of artistSections) {
+    if (artistSectionCount >= 2) break;
+    const section = document.createElement('section');
+    section.className = 'home-shelf';
+    section.dataset.shelfKind = 'artist';
+
+    const header = document.createElement('div');
+    header.className = 'home-shelf-head';
+    const heading = document.createElement('h3');
+    heading.textContent = IS_RU ? `Потому что вы слушаете ${artist}` : `Because you listen to ${artist}`;
+    const sub = document.createElement('span');
+    sub.className = 'home-shelf-sub';
+    sub.textContent = `${items.length} · ${artist}`;
+    header.append(heading, sub);
+
+    const trackRow = document.createElement('div');
+    trackRow.className = 'home-shelf-track';
+    trackRow.setAttribute('role', 'list');
+    for (const item of items.slice(0, 12)) {
+      const itemIndex = renderedItems.push(item) - 1;
+      trackRow.appendChild(createRecommendationItemCard(item, itemIndex));
+    }
+    section.append(header, trackRow);
+    fragment.appendChild(section);
+    artistSectionCount += 1;
+  }
+
+  // Discover section
+  if (discoverItems.length) {
+    const section = document.createElement('section');
+    section.className = 'home-shelf';
+    section.dataset.shelfKind = 'discover';
+
+    const header = document.createElement('div');
+    header.className = 'home-shelf-head';
+    const heading = document.createElement('h3');
+    heading.textContent = IS_RU ? 'Открытия' : 'Discover';
+    const sub = document.createElement('span');
+    sub.className = 'home-shelf-sub';
+    sub.textContent = `${discoverItems.length}`;
+    header.append(heading, sub);
+
+    const trackRow = document.createElement('div');
+    trackRow.className = 'home-shelf-track';
+    trackRow.setAttribute('role', 'list');
+    for (const item of discoverItems.slice(0, 12)) {
+      const itemIndex = renderedItems.push(item) - 1;
+      trackRow.appendChild(createRecommendationItemCard(item, itemIndex));
+    }
+    section.append(header, trackRow);
+    fragment.appendChild(section);
+  }
+
+  homeFeedEl.replaceChildren(fragment);
+  homeRecommendationsState.renderedTracks = renderedItems;
+
+  if (options.partial) {
+    setHomeNotice(IS_RU ? 'Не все источники ответили — показана доступная часть.' : 'Not all sources responded — showing available results.', true);
+  } else {
+    setHomeNotice('');
+  }
+  setHomeRefreshBusy(false);
+}
+
+function createRecommendationItemCard(item, itemIndex) {
+  const card = document.createElement('article');
+  card.className = 'home-card';
+  card.setAttribute('role', 'listitem');
+  card.dataset.recItemId = item.id || '';
+
+  const art = document.createElement('div');
+  art.className = 'home-card-art';
+  if (item.imageUrl) {
+    const image = document.createElement('img');
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.alt = '';
+    image.referrerPolicy = 'no-referrer';
+    image.src = item.imageUrl;
+    image.addEventListener('error', () => image.remove(), { once: true });
+    art.appendChild(image);
+  }
+
+  const title = document.createElement('div');
+  title.className = 'home-card-title';
+  title.textContent = item.title || '';
+  title.title = item.title || '';
+
+  const artist = document.createElement('div');
+  artist.className = 'home-card-artist';
+  artist.textContent = item.artist || '';
+  artist.title = item.artist || '';
+
+  const metaParts = [];
+  if (item.sourceLabel) metaParts.push(item.sourceLabel);
+  const quality = Number(item.quality) || 0;
+  if (quality > 0) metaParts.push(`${quality} kbps`);
+  const duration = Number(item.durationSec) || 0;
+  if (duration > 0) metaParts.push(formatTime(duration));
+
+  const actions = document.createElement('div');
+  actions.className = 'home-card-actions';
+
+  const playButton = document.createElement('button');
+  playButton.type = 'button';
+  playButton.className = 'home-card-btn primary';
+  playButton.id = `recPlay${item.id || itemIndex}`;
+  playButton.textContent = IS_RU ? 'Слушать' : 'Play';
+  playButton.setAttribute('aria-label', IS_RU ? `Слушать ${item.title}` : `Play ${item.title}`);
+  playButton.dataset.recItemId = item.id || '';
+
+  const addButton = document.createElement('button');
+  addButton.type = 'button';
+  addButton.className = 'home-card-btn secondary';
+  addButton.id = `recAdd${item.id || itemIndex}`;
+  if (homeRecommendationsState.addingIds.has(item.id)) {
+    addButton.disabled = true;
+    addButton.textContent = '…';
+  } else {
+    addButton.textContent = IS_RU ? 'В медиатеку' : 'Add';
+  }
+  addButton.setAttribute('aria-label', IS_RU ? `Добавить ${item.title} в медиатеку` : `Add ${item.title} to library`);
+  addButton.dataset.recItemId = item.id || '';
+
+  actions.append(playButton, addButton);
+  card.append(art, title, artist);
+  if (metaParts.length) {
+    const meta = document.createElement('div');
+    meta.className = 'home-card-meta';
+    meta.textContent = metaParts.join(' · ');
+    card.appendChild(meta);
+  }
+  card.appendChild(actions);
+  return card;
+}
+
+async function playRecommendationItem(item) {
+  if (!item || !item.audioUrl) return;
+  const key = item.id || `${item.artist}-${item.title}`;
+  if (homeRecommendationsState.playingIds.has(key)) return;
+  homeRecommendationsState.playingIds.add(key);
+  try {
+    const trackRecord = {
+      id: `rec-${key}`,
+      title: item.title,
+      artist: item.artist,
+      source: item.sourceLabel || item.sourceId,
+      sourceName: item.sourceLabel || item.sourceId,
+      sourceId: item.sourceId,
+      playUrl: item.audioUrl,
+      downloadUrl: item.downloadUrl || item.audioUrl || '',
+      duration: item.durationSec || 0,
+      image: item.imageUrl || '',
+      qualityKbps: Number(item.quality) || 0,
+      downloadAvailable: Boolean(item.downloadUrl),
+      recItem: true,
+    };
+    await playUniTrack(trackRecord, { silent: true });
+  } finally {
+    homeRecommendationsState.playingIds.delete(key);
+  }
+}
+
+async function downloadRecommendationItem(item) {
+  if (!item || homeRecommendationsState.addingIds.has(item.id)) return;
+  const key = item.id;
+  homeRecommendationsState.addingIds.add(key);
+  try {
+    const downloadUrl = item.downloadUrl || item.audioUrl;
+    if (!downloadUrl) {
+      showToast(IS_RU ? 'Недоступно для скачивания' : 'Not available for download', 3000);
+      return;
+    }
+    // Check duplicate
+    const dupKey = normalizeUniKey(item.artist, item.title);
+    const existing = (Array.isArray(state.tracks) ? state.tracks : []).find(
+      (track) => normalizeUniKey(track.artist, track.title) === dupKey
+    );
+    if (existing) {
+      showToast(IS_RU ? 'Уже в медиатеке' : 'Already in library', 2500);
+      // Mark button as "in library"
+      const button = document.getElementById(`recAdd${item.id}`);
+      if (button) { button.textContent = IS_RU ? 'В медиатеке' : 'In library'; button.disabled = true; }
+      return;
+    }
+
+    // Fetch the audio blob
+    const res = await fetch(downloadUrl, { credentials: 'omit' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (!blob.size) throw new Error('empty audio');
+
+    // Save to IndexedDB
+    const id = `rec-dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const record = {
+      id,
+      name: `${item.artist || ''} - ${item.title || ''}.mp3`,
+      title: item.title,
+      artist: item.artist,
+      size: blob.size,
+      type: blob.type || 'audio/mpeg',
+      duration: item.durationSec || 0,
+      addedAt: Date.now(),
+      uni: true,
+      source: item.sourceLabel || 'Recommendation',
+      sourceName: item.sourceLabel || 'Recommendation',
+      sourceUrl: downloadUrl,
+      image: item.imageUrl || '',
+      qualityKbps: Number(item.quality) || 0,
+      recItem: true,
+    };
+    await db.put(STORE_TRACKS, record);
+    await db.put(STORE_BLOBS, blob, id);
+
+    state.tracks.unshift(record);
+    state.queue = [id, ...(state.queue || [])];
+    renderLibrary();
+    syncHomeRecommendationsWithLibrary();
+
+    showToast(IS_RU ? 'Добавлено в медиатеку' : 'Added to library');
+    const button = document.getElementById(`recAdd${item.id}`);
+    if (button) { button.textContent = IS_RU ? 'В медиатеке' : 'In library'; button.disabled = true; }
+  } catch (error) {
+    console.warn('Не удалось скачать рекомендацию', error);
+    showToast(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 3500);
+  } finally {
+    homeRecommendationsState.addingIds.delete(key);
+  }
+}
+
 function enterHomeRecommendations() {
   if (!isHomeTabActive()) return;
   const api = getHomeRecommendationsApi();
@@ -7542,6 +8006,13 @@ function enterHomeRecommendations() {
     renderHomeEmptyLibrary();
     return;
   }
+
+  const sources = getRecSources();
+  if (sources.length) {
+    void refreshRecommendationFeed();
+    return;
+  }
+
   if (homeRecommendationsState.loading) return;
 
   const storage = getHomeCacheStorage();

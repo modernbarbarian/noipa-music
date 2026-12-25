@@ -626,7 +626,14 @@ test('home markup and service worker include recommendations and listening stats
   assert.ok(html.indexOf('./recommendations.js') > 0);
   assert.ok(html.indexOf('./recommendations.js') < html.indexOf('./listening-stats.js'));
   assert.ok(html.indexOf('./listening-stats.js') < html.indexOf('./app.js'));
-  assert.match(sw, /const CACHE = 'music-player-v73'/);
+  assert.ok(html.indexOf('./listening-stats.js') < html.indexOf('./recommendation-sources/index.js'));
+  assert.ok(html.indexOf('./recommendation-sources/index.js') < html.indexOf('./recommendation-sources/hitmox.js'));
+  assert.ok(html.indexOf('./recommendation-sources/hitmox.js') < html.indexOf('./recommendation-sources/jamendo.js'));
+  assert.ok(html.indexOf('./recommendation-sources/jamendo.js') < html.indexOf('./app.js'));
+  assert.match(sw, /const CACHE = 'music-player-v74'/);
+  assert.match(sw, /'\.\/recommendation-sources\/index\.js'/);
+  assert.match(sw, /'\.\/recommendation-sources\/hitmox\.js'/);
+  assert.match(sw, /'\.\/recommendation-sources\/jamendo\.js'/);
   assert.match(sw, /'\.\/recommendations\.js'/);
   assert.match(sw, /'\.\/listening-stats\.js'/);
 });
