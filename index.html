@@ -51,7 +51,43 @@
 
   <main class="content">
     <section class="app-tab" id="homeTab" data-tab="home" hidden>
-      <div class="development-page"><h2>В разработке</h2></div>
+      <div class="home-page" id="homePage">
+        <div class="home-hero glass">
+          <div class="home-hero-copy">
+            <span class="home-eyebrow">Подборка</span>
+            <h2>Рекомендации для вас</h2>
+            <p class="home-subtitle" id="homeSubtitle">На основе вашей медиатеки · источник HitmoX</p>
+          </div>
+          <button class="home-refresh-btn" id="homeRefreshBtn" type="button" aria-label="Обновить рекомендации" title="Обновить рекомендации">
+            <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 0 0-14.9-3M4 5v4h4"/>
+              <path d="M4 13a8 8 0 0 0 14.9 3M20 19v-4h-4"/>
+            </svg>
+          </button>
+        </div>
+        <section class="home-local" id="homeLocal" aria-label="Ваша музыка">
+          <article class="home-local-favorite glass" id="favoriteCard">
+            <div class="home-local-heading">
+              <div>
+                <span class="home-eyebrow">Из вашей медиатеки</span>
+                <h3>Ваш любимый трек</h3>
+              </div>
+            </div>
+            <div class="favorite-content" id="favoriteContent"></div>
+          </article>
+          <button class="home-local-second-chance glass" id="secondChanceOpen" type="button" aria-haspopup="dialog">
+            <span class="second-chance-icon" aria-hidden="true">↔</span>
+            <span class="second-chance-copy">
+              <strong>Дать второй шанс</strong>
+              <span>Переслушайте песни, которые звучали реже</span>
+            </span>
+            <span class="second-chance-arrow" aria-hidden="true">›</span>
+          </button>
+        </section>
+        <div class="home-notice" id="homeNotice" role="status" aria-live="polite" hidden></div>
+        <div class="home-feed" id="homeFeed"></div>
+        <div class="home-state glass" id="homeState" hidden></div>
+      </div>
     </section>
 
     <section class="app-tab" id="searchTab" data-tab="search" hidden>
@@ -445,6 +481,51 @@
     </div>
   </section>
 
+  <section class="second-chance" id="secondChance" hidden role="dialog" aria-modal="true" aria-labelledby="secondChanceTitle">
+    <header class="second-chance-header">
+      <button class="second-chance-close" id="secondChanceClose" type="button" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="second-chance-heading">
+        <h2 id="secondChanceTitle">Дать второй шанс</h2>
+        <p id="secondChanceProgress" aria-live="polite"></p>
+      </div>
+      <span class="second-chance-header-spacer" aria-hidden="true"></span>
+    </header>
+    <div class="second-chance-stage" id="secondChanceStage">
+      <article class="second-chance-card" id="secondChanceCard" tabindex="0" aria-label="Карточка песни. Свайп вправо — оставить, влево — удалить">
+        <span class="second-chance-stamp keep" id="secondChanceKeepStamp" aria-hidden="true">ОСТАВИТЬ</span>
+        <span class="second-chance-stamp delete" id="secondChanceDeleteStamp" aria-hidden="true">УДАЛИТЬ</span>
+        <div class="second-chance-art" id="secondChanceArt" aria-hidden="true"></div>
+        <div class="second-chance-track-info">
+          <h3 id="secondChanceTrackTitle"></h3>
+          <p id="secondChanceTrackArtist"></p>
+          <span id="secondChanceTrackContext"></span>
+        </div>
+        <div class="second-chance-track-progress" id="secondChanceTrackProgress" role="progressbar" aria-label="Ход воспроизведения" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="secondChanceTrackProgressFill"></span></div>
+        <button class="second-chance-play" id="secondChancePlay" type="button" aria-label="Играть">
+          <svg class="icon-play" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="currentColor"><path d="M8 5.6a1.2 1.2 0 0 1 1.8-1l9.1 6.4a1.2 1.2 0 0 1 0 2l-9.1 6.4a1.2 1.2 0 0 1-1.8-1z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.5"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.5"/></svg>
+        </button>
+      </article>
+      <div class="second-chance-complete" id="secondChanceComplete" hidden>
+        <span class="second-chance-complete-icon" aria-hidden="true">✓</span>
+        <h3>На сегодня всё</h3>
+        <p id="secondChanceSummary"></p>
+      </div>
+      <p class="second-chance-hint" id="secondChanceHint">Свайп вправо — оставить · влево — удалить</p>
+    </div>
+    <footer class="second-chance-actions" id="secondChanceActions">
+      <button class="second-chance-action delete" id="secondChanceDelete" type="button" aria-label="Удалить песню">
+        <span aria-hidden="true">×</span><span>Удалить</span>
+      </button>
+      <button class="second-chance-action keep" id="secondChanceKeep" type="button" aria-label="Оставить песню">
+        <span aria-hidden="true">✓</span><span>Оставить</span>
+      </button>
+    </footer>
+    <button class="second-chance-done" id="secondChanceDone" type="button" hidden>Готово</button>
+  </section>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <section id="splash" class="splash">
@@ -757,6 +838,8 @@
   <script src="./lyrics.js" defer></script>
   <script src="./player-motion.js" defer></script>
   <script src="./hitmo-audio.js" defer></script>
+  <script src="./recommendations.js" defer></script>
+  <script src="./listening-stats.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./plugins/video-to-mp3/plugin.js" defer></script>
 </body>

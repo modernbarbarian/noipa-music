@@ -265,6 +265,28 @@ const state = {
   repeat: 'off',
 };
 
+const listeningStatsApi = globalThis.NoipaListeningStats || null;
+let listeningStats = listeningStatsApi ? listeningStatsApi.readStats(safeListeningStorage()) : {};
+let localPlaybackTrackId = null;
+let listenSession = null;
+let secondChanceSession = null;
+let secondChanceOpener = null;
+
+function safeListeningStorage() {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (_) { return null; }
+}
+
+function persistListeningStats() {
+  if (!listeningStatsApi) return false;
+  return listeningStatsApi.writeStats(safeListeningStorage(), listeningStats);
+}
+
+function removeListeningStatsForTrack(trackId) {
+  if (!listeningStatsApi) return;
+  listeningStats = listeningStatsApi.removeTrackStats(listeningStats, trackId);
+  persistListeningStats();
+}
+
 let objectURL = null;
 let loadedTrackId = null;
 let lastPositionUpdate = 0;
@@ -777,6 +799,8 @@ function syncBottomNavSelection(tabName) {
 }
 
 function setActiveTab(tabName) {
+  const homeTabBefore = document.getElementById('homeTab');
+  const wasHomeActive = Boolean(homeTabBefore && !homeTabBefore.hidden && tabName === 'home');
   document.querySelectorAll('[data-tab]').forEach((tab) => {
     tab.hidden = tab.dataset.tab !== tabName;
   });
@@ -800,6 +824,9 @@ function setActiveTab(tabName) {
 
   if (tabName === 'search') openUni();
   else if (!uniSheet.hidden) closeUni();
+
+  if (tabName === 'home' && !wasHomeActive) enterHomeRecommendations();
+  else if (tabName !== 'home') leaveHomeRecommendations();
 }
 
 function renderLibrary() {
@@ -826,10 +853,13 @@ function renderLibrary() {
 
   updateStats();
   renderQuickSongs();
+  renderHomeLocalSections();
 
   list.hidden = libraryView !== 'songs' || tracks.length === 0;
   empty.hidden = libraryView !== 'songs' || total > 0;
   noResults.hidden = libraryView !== 'songs' || !(total > 0 && tracks.length === 0);
+
+  syncHomeRecommendationsWithLibrary();
 }
 
 async function loadLibrary() {
@@ -847,11 +877,113 @@ async function loadLibrary() {
     return bTime - aTime;
   });
 
+  if (listeningStatsApi) {
+    const previousStats = JSON.stringify(listeningStats);
+    listeningStats = listeningStatsApi.pruneStats(listeningStats, state.tracks.map((track) => track.id));
+    if (JSON.stringify(listeningStats) !== previousStats) persistListeningStats();
+  }
+
   if (state.currentId && !getTrack(state.currentId)) {
     resetPlayback();
   }
 
   renderLibrary();
+}
+
+function resetListenSession() {
+  listenSession = null;
+}
+
+function setLocalPlaybackIdentity(trackId) {
+  const nextId = trackId && getTrack(trackId) ? trackId : null;
+  if (nextId === localPlaybackTrackId) return;
+  flushListenSession();
+  resetListenSession();
+  localPlaybackTrackId = nextId;
+}
+
+function startListenSession() {
+  if (!listeningStatsApi || !localPlaybackTrackId) return;
+  const now = Date.now();
+  if (!listenSession || listenSession.trackId !== localPlaybackTrackId) {
+    listenSession = {
+      trackId: localPlaybackTrackId,
+      lastPosition: Number(audio.currentTime) || 0,
+      lastWallAt: now,
+      playedMs: 0,
+      pendingMs: 0,
+      counted: false,
+      lastFlushAt: now,
+    };
+  } else {
+    listenSession.lastPosition = Number(audio.currentTime) || 0;
+    listenSession.lastWallAt = now;
+  }
+}
+
+function flushListenSession({ countCompletion = false } = {}) {
+  const session = listenSession;
+  if (!listeningStatsApi || !session || !session.trackId) return false;
+  const countedPlay = countCompletion && !session.counted;
+  if (session.pendingMs > 0 || countedPlay) {
+    listeningStats = listeningStatsApi.applyListening(listeningStats, session.trackId, {
+      listenedMs: session.pendingMs,
+      countPlay: countedPlay ? 1 : 0,
+      at: Date.now(),
+    });
+    if (countedPlay) session.counted = true;
+    session.pendingMs = 0;
+    session.lastFlushAt = Date.now();
+    persistListeningStats();
+    renderHomeLocalSections();
+    return true;
+  }
+  return false;
+}
+
+function recordListenProgress() {
+  const session = listenSession;
+  if (!session || audio.paused || session.trackId !== localPlaybackTrackId) return;
+  const now = Date.now();
+  const currentPosition = Number(audio.currentTime);
+  const elapsedMs = Math.max(0, now - session.lastWallAt);
+  const deltaSeconds = currentPosition - session.lastPosition;
+  session.lastPosition = Number.isFinite(currentPosition) ? currentPosition : session.lastPosition;
+  session.lastWallAt = now;
+
+  const maxDeltaSeconds = Math.min(12, Math.max(1.25, (elapsedMs / 1000) * 1.75 + 0.5));
+  if (Number.isFinite(deltaSeconds) && deltaSeconds > 0 && deltaSeconds <= maxDeltaSeconds) {
+    const listenedMs = Math.round(deltaSeconds * 1000);
+    session.playedMs += listenedMs;
+    session.pendingMs += listenedMs;
+  }
+
+  const track = getTrack(session.trackId);
+  const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Number(track?.duration) || 0;
+  const threshold = listeningStatsApi.getListenThresholdMs(duration);
+  if (!session.counted && session.playedMs >= threshold) {
+    listeningStats = listeningStatsApi.applyListening(listeningStats, session.trackId, {
+      listenedMs: session.pendingMs,
+      countPlay: 1,
+      at: now,
+    });
+    session.counted = true;
+    session.pendingMs = 0;
+    session.lastFlushAt = now;
+    persistListeningStats();
+    renderHomeLocalSections();
+    return;
+  }
+
+  if (session.pendingMs >= listeningStatsApi.FLUSH_INTERVAL_MS || (session.pendingMs > 0 && now - session.lastFlushAt >= listeningStatsApi.FLUSH_INTERVAL_MS)) {
+    flushListenSession();
+  }
+}
+
+function rebaseListenProgress() {
+  if (!listenSession) return;
+  listenSession.lastPosition = Number(audio.currentTime) || 0;
+  listenSession.lastWallAt = Date.now();
 }
 
 /* ================= Плеер ================= */
@@ -1343,6 +1475,8 @@ function setPlayingUI(playing) {
     button.setAttribute('aria-label', playing ? 'Пауза' : 'Играть');
   });
   updateQuickPlayButtons(playing);
+  renderHomeLocalSections();
+  updateSecondChancePlayback();
   if ('mediaSession' in navigator) {
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
   }
@@ -1356,6 +1490,7 @@ function updateSeekUI(current, duration) {
   progressVisualizer.setProgress(ratio);
   npCur.textContent = formatTime(current);
   npRemain.textContent = `-${formatTime(Math.max(0, safeDuration - current))}`;
+  updateSecondChancePlayback();
 }
 
 function setPlayerAction(downloaded, busy = false, visible = true) {
@@ -1944,13 +2079,22 @@ async function clearTrackCacheField(fieldName, label) {
 async function clearMediaLibrary() {
   if (!window.confirm('Удалить всю медиатеку с устройства? Аудиозаписи и записи треков будут удалены.')) return;
   try {
-    const trackKeys = await db.getAllKeys(STORE_TRACKS).catch(() => []);
-    for (const key of trackKeys) await db.delete(STORE_TRACKS, key).catch(() => {});
-    const blobKeys = await db.getAllKeys(STORE_BLOBS).catch(() => []);
-    for (const key of blobKeys) await db.delete(STORE_BLOBS, key).catch(() => {});
+    resetPlayback();
+    const database = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction([STORE_TRACKS, STORE_BLOBS], 'readwrite');
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Не удалось очистить медиатеку'));
+      transaction.onabort = () => reject(transaction.error || new Error('Очистка отменена'));
+      transaction.objectStore(STORE_TRACKS).clear();
+      transaction.objectStore(STORE_BLOBS).clear();
+    });
     state.tracks = [];
     state.currentId = null;
-    if (typeof stopPlayback === 'function') stopPlayback();
+    if (listeningStatsApi) {
+      listeningStats = {};
+      persistListeningStats();
+    }
     await refreshCacheSheet();
     renderLibrary();
     showToast('Медиатека удалена');
@@ -2415,6 +2559,7 @@ async function prepareTrack(id, { resetTime = false } = {}) {
 
   function useRemoteSource(audioUrl) {
     if (!audioUrl) return false;
+    setLocalPlaybackIdentity(null);
     if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
     audio.src = audioUrl;
     audio.load();
@@ -2439,6 +2584,7 @@ async function prepareTrack(id, { resetTime = false } = {}) {
     audio.src = objectURL;
     audio.load();
     loadedTrackId = id;
+    setLocalPlaybackIdentity(id);
     if (resetTime) audio.currentTime = 0;
     return true;
   }
@@ -2473,6 +2619,10 @@ async function playById(id, { autoplay = true, rebuildQueue = false } = {}) {
   if (!track) return;
 
   const switching = state.currentId !== id;
+  if (switching) {
+    setLocalPlaybackIdentity(null);
+    audio.pause();
+  }
   state.currentId = id;
   localStorage.setItem(LAST_TRACK_KEY, id);
 
@@ -2544,6 +2694,9 @@ function playPrevious() {
 }
 
 function resetPlayback() {
+  flushListenSession();
+  resetListenSession();
+  localPlaybackTrackId = null;
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
@@ -3012,6 +3165,10 @@ async function playYoutubeTrack(row) {
   const record = await ensureYoutubeRecord(row);
   const id = record.id;
   const switching = state.currentId !== id;
+  if (switching) {
+    setLocalPlaybackIdentity(null);
+    audio.pause();
+  }
   state.currentId = id;
   localStorage.setItem(LAST_TRACK_KEY, id);
   if (!state.queue.includes(id)) state.queue.unshift(id);
@@ -3222,7 +3379,10 @@ async function downloadYoutubeTrackInternal(row, conversionToken, replaceOutputI
   async function restoreCancelledOutput() {
     try {
       if (originalOutputRecord) await db.put(STORE_TRACKS, originalOutputRecord);
-      else await db.remove(STORE_TRACKS, outputId);
+      else {
+        await db.remove(STORE_TRACKS, outputId);
+        removeListeningStatsForTrack(outputId);
+      }
       if (originalOutputBlob) await db.put(STORE_BLOBS, originalOutputBlob, outputId);
       else await db.remove(STORE_BLOBS, outputId);
       await loadLibrary();
@@ -3275,28 +3435,36 @@ async function downloadYoutubeTrackInternal(row, conversionToken, replaceOutputI
 /* ================= Удаление ================= */
 
 
-async function removeTrack(id) {
+async function removeTrack(id, { skipConfirm = false } = {}) {
   const track = getTrack(id);
-  if (!track) return;
-  const confirmed = window.confirm(t('removeConfirm', { t: track.title || track.name }));
-  if (!confirmed) return;
+  if (!track) return false;
+  if (!skipConfirm && !window.confirm(t('removeConfirm', { t: track.title || track.name }))) return false;
 
   const wasCurrent = state.currentId === id;
 
   try {
-    await db.remove(STORE_TRACKS, id);
-    await db.remove(STORE_BLOBS, id);
+    const database = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction([STORE_TRACKS, STORE_BLOBS], 'readwrite');
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Не удалось удалить запись'));
+      transaction.onabort = () => reject(transaction.error || new Error('Удаление отменено'));
+      transaction.objectStore(STORE_TRACKS).delete(id);
+      transaction.objectStore(STORE_BLOBS).delete(id);
+    });
   } catch (error) {
     console.error('Не удалось удалить песню', error);
     showToast(t('removeError'));
-    return;
+    return false;
   }
 
   if (wasCurrent) resetPlayback();
+  removeListeningStatsForTrack(id);
 
   state.queue = state.queue.filter((queued) => queued !== id);
   await loadLibrary();
   showToast(t('removed'));
+  return true;
 }
 
 async function openYoutube() {
@@ -3434,6 +3602,7 @@ async function playZaycevTrack(track) {
     renderLibrary();
 
     // Set audio src and play directly from the URL
+    setLocalPlaybackIdentity(null);
     audio.src = audioUrl;
     loadedTrackId = id;
     state.currentId = id;
@@ -4561,8 +4730,9 @@ function maybeLoadMoreUni() {
 
 /* ---------- Воспроизведение трека из универсального поиска ---------- */
 
-async function playUniTrack(track) {
-  setUniState('Загружаем…', 'loading');
+async function playUniTrack(track, options = {}) {
+  const silent = Boolean(options && options.silent);
+  if (!silent) setUniState('Загружаем…', 'loading');
   try {
     let candidates = [];
     const hitmoHelper = globalThis.NoipaHitmoAudio;
@@ -4581,17 +4751,20 @@ async function playUniTrack(track) {
     }
 
     if (!candidates.length) {
-      setUniState(
-        IS_RU ? 'Этот трек сейчас недоступен для прослушивания' : 'This track is currently unavailable for playback',
-        'error',
-      );
-      return;
+      if (!silent) {
+        setUniState(
+          IS_RU ? 'Этот трек сейчас недоступен для прослушивания' : 'This track is currently unavailable for playback',
+          'error',
+        );
+      }
+      return false;
     }
 
     let audioUrl = '';
     let lastError = null;
     for (const candidate of candidates) {
       try {
+        setLocalPlaybackIdentity(null);
         audio.pause();
         audio.removeAttribute('src');
         audio.src = candidate.url;
@@ -4657,11 +4830,17 @@ async function playUniTrack(track) {
     loadedTrackId = id;
     state.currentId = id;
     renderPlayer(record);
-    setUniState('Слушаем', 'success');
-    closeUni();
+    if (!silent) {
+      setUniState('Слушаем', 'success');
+      closeUni();
+    }
+    return true;
   } catch (error) {
     console.warn('Не удалось прослушать трек', error);
-    setUniState(IS_RU ? 'Не удалось загрузить трек' : 'Could not load track', 'error');
+    if (!silent) {
+      setUniState(IS_RU ? 'Не удалось загрузить трек' : 'Could not load track', 'error');
+    }
+    return false;
   }
 }
 
@@ -4802,18 +4981,19 @@ async function fetchUniAudioBlob(audioUrl, signal, track = null) {
   return { blob: await res.blob(), contentType };
 }
 
-async function downloadUniTrack(track, button = null) {
+async function downloadUniTrack(track, button = null, options = {}) {
+  const silent = Boolean(options && options.silent);
   const key = track.id;
-  if (UNI_STATE.activeDownloads.has(key)) return;
+  if (UNI_STATE.activeDownloads.has(key)) return 'busy';
   UNI_STATE.activeDownloads.set(key, true);
-  setUniState(`Скачиваем: ${track.title}`, 'loading');
+  if (!silent) setUniState(`Скачиваем: ${track.title}`, 'loading');
 
   const abort = new AbortController();
   UNI_STATE.abortControllers.set(key, abort);
   const originalButtonLabel = button ? button.textContent : '';
   if (button) {
     button.disabled = true;
-    button.textContent = IS_RU ? 'Скачиваем…' : 'Downloading…';
+    if (!silent) button.textContent = IS_RU ? 'Скачиваем…' : 'Downloading…';
   }
 
   let insertedId = '';
@@ -4863,11 +5043,13 @@ async function downloadUniTrack(track, button = null) {
           const directUrl = directHitmoAudioUrl(track);
           if (directUrl) {
             triggerDirectAudioDownload(directUrl);
-            setUniState(
-              IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
-              'success',
-            );
-            return;
+            if (!silent) {
+              setUniState(
+                IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
+                'success',
+              );
+            }
+            return 'direct';
           }
           throw lastError || new Error('could not download track');
         }
@@ -4875,22 +5057,26 @@ async function downloadUniTrack(track, button = null) {
     } else {
       audioUrl = await fetchUniAudioUrl(track, abort.signal, 'download');
       if (!audioUrl) {
-        setUniState(
-          IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download',
-          'error',
-        );
-        return;
+        if (!silent) {
+          setUniState(
+            IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download',
+            'error',
+          );
+        }
+        return 'unavailable';
       }
       result = await fetchUniAudioBlob(audioUrl, abort.signal, track);
     }
 
     if (!result) throw new Error('could not download track');
     if (result.directDownload) {
-      setUniState(
-        IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
-        'success',
-      );
-      return;
+      if (!silent) {
+        setUniState(
+          IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser',
+          'success',
+        );
+      }
+      return 'direct';
     }
     const blob = result.blob;
     if (!blob.size) throw new Error('empty audio response');
@@ -4930,6 +5116,7 @@ async function downloadUniTrack(track, button = null) {
       await db.put(STORE_BLOBS, blob, id);
     } catch (error) {
       await db.delete(STORE_TRACKS, id).catch(() => {});
+      removeListeningStatsForTrack(id);
       throw error;
     }
     insertedId = id;
@@ -4945,23 +5132,31 @@ async function downloadUniTrack(track, button = null) {
       await db.delete(STORE_BLOBS, id).catch(() => {});
       state.tracks = state.tracks.filter((item) => item.id !== id);
       state.queue = state.queue.filter((queuedId) => queuedId !== id);
+      removeListeningStatsForTrack(id);
       insertedId = '';
       renderLibrary();
       throw error;
     }
 
-    setUniState(IS_RU ? 'Скачано и добавлено в медиатеку' : 'Downloaded and added to library', 'success');
+    if (!silent) {
+      setUniState(IS_RU ? 'Скачано и добавлено в медиатеку' : 'Downloaded and added to library', 'success');
+    }
+    return 'saved';
   } catch (error) {
     if (insertedId) {
       await db.delete(STORE_TRACKS, insertedId).catch(() => {});
       await db.delete(STORE_BLOBS, insertedId).catch(() => {});
       state.tracks = state.tracks.filter((item) => item.id !== insertedId);
       state.queue = state.queue.filter((queuedId) => queuedId !== insertedId);
+      removeListeningStatsForTrack(insertedId);
       renderLibrary();
     }
-    if (error.name === 'AbortError') return;
+    if (error?.name === 'AbortError') return 'aborted';
     console.warn('Не удалось скачать трек', error);
-    setUniState(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 'error');
+    if (!silent) {
+      setUniState(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 'error');
+    }
+    return 'error';
   } finally {
     UNI_STATE.activeDownloads.delete(key);
     UNI_STATE.abortControllers.delete(key);
@@ -5132,11 +5327,23 @@ async function clearLibrary() {
 
   resetPlayback();
   try {
-    await db.clear(STORE_TRACKS);
-    await db.clear(STORE_BLOBS);
+    const database = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction([STORE_TRACKS, STORE_BLOBS], 'readwrite');
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error || new Error('Не удалось очистить медиатеку'));
+      transaction.onabort = () => reject(transaction.error || new Error('Очистка отменена'));
+      transaction.objectStore(STORE_TRACKS).clear();
+      transaction.objectStore(STORE_BLOBS).clear();
+    });
   } catch (error) {
     console.error('Не удалось очистить медиатеку', error);
     showToast(t('removeError'));
+    return;
+  }
+  if (listeningStatsApi) {
+    listeningStats = {};
+    persistListeningStats();
   }
   state.queue = [];
   await loadLibrary();
@@ -5207,6 +5414,7 @@ function onTimeUpdate() {
     return;
   }
 
+  recordListenProgress();
   updateSeekUI(audio.currentTime, audio.duration);
   syncLyricsToTime(audio.currentTime);
 
@@ -5217,6 +5425,8 @@ function onTimeUpdate() {
 }
 
 function onEnded() {
+  flushListenSession({ countCompletion: true });
+  resetListenSession();
   if (state.repeat === 'one') {
     audio.currentTime = 0;
     audio.play().catch(() => {});
@@ -5690,6 +5900,51 @@ function bindEvents() {
     button.addEventListener('click', () => setActiveTab(button.dataset.tabTarget));
   });
 
+  const homeRefreshBtn = document.getElementById('homeRefreshBtn');
+  if (homeRefreshBtn) {
+    homeRefreshBtn.addEventListener('click', () => {
+      void loadHomeRecommendations({ force: true });
+    });
+  }
+
+  const secondChanceOpenButton = document.getElementById('secondChanceOpen');
+  const secondChanceCloseButton = document.getElementById('secondChanceClose');
+  const secondChanceKeepButton = document.getElementById('secondChanceKeep');
+  const secondChanceDeleteButton = document.getElementById('secondChanceDelete');
+  const secondChanceDoneButton = document.getElementById('secondChanceDone');
+  const secondChancePlayButton = document.getElementById('secondChancePlay');
+  const secondChanceOverlay = document.getElementById('secondChance');
+  if (secondChanceOpenButton) secondChanceOpenButton.addEventListener('click', () => { void openSecondChance(); });
+  if (secondChanceCloseButton) secondChanceCloseButton.addEventListener('click', closeSecondChance);
+  if (secondChanceKeepButton) secondChanceKeepButton.addEventListener('click', () => { void decideSecondChance('keep'); });
+  if (secondChanceDeleteButton) secondChanceDeleteButton.addEventListener('click', () => { void decideSecondChance('delete'); });
+  if (secondChanceDoneButton) secondChanceDoneButton.addEventListener('click', closeSecondChance);
+  if (secondChancePlayButton) secondChancePlayButton.addEventListener('click', togglePlay);
+  if (secondChanceOverlay) secondChanceOverlay.addEventListener('click', (event) => {
+    if (event.target === secondChanceOverlay) closeSecondChance();
+  });
+  bindSecondChanceCard();
+
+  const homeFeed = document.getElementById('homeFeed');
+  if (homeFeed) {
+    homeFeed.addEventListener('click', (event) => {
+      const button = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('button[data-home-action]')
+        : null;
+      if (!button || !homeFeed.contains(button)) return;
+      const trackIndex = Number(button.dataset.trackIndex);
+      const track = Number.isInteger(trackIndex) && trackIndex >= 0
+        ? homeRecommendationsState.renderedTracks[trackIndex]
+        : null;
+      if (!track) return;
+      if (button.dataset.homeAction === 'play') {
+        void playHomeRecommendation(track, button);
+      } else if (button.dataset.homeAction === 'add') {
+        void addHomeRecommendation(track, button);
+      }
+    });
+  }
+
   const songsEntry = document.getElementById('songsEntry');
   const songsBack = document.getElementById('songsBack');
   if (songsEntry) songsEntry.addEventListener('click', () => {
@@ -5953,11 +6208,24 @@ function bindEvents() {
   npSeek.addEventListener('change', stopSeeking);
   npSeek.addEventListener('pointerup', stopSeeking);
 
-  audio.addEventListener('play', () => setPlayingUI(true));
-  audio.addEventListener('pause', () => setPlayingUI(false));
+  audio.addEventListener('play', () => {
+    startListenSession();
+    setPlayingUI(true);
+  });
+  audio.addEventListener('pause', () => {
+    flushListenSession();
+    setPlayingUI(false);
+  });
   audio.addEventListener('ended', onEnded);
   audio.addEventListener('loadedmetadata', onLoadedMetadata);
   audio.addEventListener('timeupdate', onTimeUpdate);
+  audio.addEventListener('seeking', rebaseListenProgress);
+  audio.addEventListener('seeked', rebaseListenProgress);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') flushListenSession();
+    else rebaseListenProgress();
+  });
+  window.addEventListener('pagehide', () => flushListenSession());
   audio.addEventListener('error', () => {
     if (audio.src) showToast(t('playbackError'), 3000);
   });
@@ -5971,6 +6239,7 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (event) => {
+    if (secondChanceSession && !secondChanceSession.closed) return;
     const tag = (event.target && event.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || event.target.isContentEditable) return;
 
@@ -6177,6 +6446,33 @@ function bindEvents() {
   if (folderInput) folderInput.addEventListener('change', handleFolderInputChange);
 
   document.addEventListener('keydown', (event) => {
+    if (secondChanceSession && !secondChanceSession.closed) {
+      if (event.key === 'Tab') {
+        const overlay = document.getElementById('secondChance');
+        const focusable = [...overlay.querySelectorAll('button:not([disabled]):not([hidden]), [tabindex="0"]')]
+          .filter((element) => !element.closest('[hidden]'));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+        return;
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        void decideSecondChance(event.key === 'ArrowRight' ? 'keep' : 'delete');
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        popNativeBack();
+        return;
+      }
+    }
     if (event.key !== 'Escape') return;
     if (popNativeBack()) {
       event.preventDefault();
@@ -6501,6 +6797,894 @@ window.NoipaMusicPluginApi = Object.freeze({
   getLanguage: () => (IS_RU ? 'ru' : 'en'),
 });
 
+/* ================= Любимый трек и «Второй шанс» ================= */
+
+function renderHomeLocalSections() {
+  const section = document.getElementById('homeLocal');
+  const content = document.getElementById('favoriteContent');
+  const secondChanceButton = document.getElementById('secondChanceOpen');
+  if (!section || !content || !secondChanceButton) return;
+  if (!listeningStatsApi) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = state.tracks.length === 0;
+  secondChanceButton.disabled = !state.tracks.length;
+  secondChanceButton.setAttribute('aria-disabled', String(!state.tracks.length));
+  content.replaceChildren();
+  if (!state.tracks.length) return;
+
+  const favorite = listeningStatsApi.getFavoriteTrack(state.tracks, listeningStats);
+  if (!favorite) {
+    const emptyState = document.createElement('div');
+    emptyState.className = 'favorite-empty';
+    const label = document.createElement('span');
+    label.textContent = IS_RU ? 'Послушайте треки из медиатеки — здесь появится ваш фаворит.' : 'Listen to tracks in your library to find your favorite.';
+    const openLibrary = document.createElement('button');
+    openLibrary.type = 'button';
+    openLibrary.textContent = IS_RU ? 'Медиатека' : 'Library';
+    openLibrary.addEventListener('click', () => setActiveTab('library'));
+    emptyState.append(label, openLibrary);
+    content.appendChild(emptyState);
+    return;
+  }
+
+  const art = document.createElement('div');
+  art.className = 'favorite-art';
+  art.setAttribute('aria-hidden', 'true');
+  applyArt(art, favorite);
+
+  const meta = document.createElement('div');
+  meta.className = 'favorite-meta';
+  const title = document.createElement('div');
+  title.className = 'favorite-title';
+  title.textContent = favorite.title || favorite.name || t('noTitle');
+  title.title = title.textContent;
+  const artist = document.createElement('div');
+  artist.className = 'favorite-artist';
+  artist.textContent = favorite.artist || t('artistLabel');
+  const listened = listeningStats[favorite.id];
+  const context = document.createElement('div');
+  context.className = 'favorite-context';
+  context.textContent = IS_RU
+    ? `${listened.playCount} ${plural(listened.playCount, 'прослушивание', 'прослушивания', 'прослушиваний')} · ${formatDurationStats(listened.listenMs / 1000)}`
+    : `${listened.playCount} ${listened.playCount === 1 ? 'play' : 'plays'} · ${formatDurationStats(listened.listenMs / 1000)}`;
+  meta.append(title, artist, context);
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'favorite-play';
+  play.setAttribute('aria-label', t('ariaPlayTrack', { t: title.textContent }));
+  play.innerHTML = '<svg class="icon-play" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><path d="M8 5.6a1.2 1.2 0 0 1 1.8-1l9.1 6.4a1.2 1.2 0 0 1 0 2l-9.1 6.4a1.2 1.2 0 0 1-1.8-1z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.5"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.5"/></svg>';
+  const isPlaying = state.currentId === favorite.id && !audio.paused;
+  play.classList.toggle('playing', isPlaying);
+  play.setAttribute('aria-label', t(isPlaying ? 'ariaPauseTrack' : 'ariaPlayTrack', { t: title.textContent }));
+  play.addEventListener('click', () => {
+    if (state.currentId === favorite.id) togglePlay();
+    else void playById(favorite.id, { rebuildQueue: true });
+  });
+  content.append(art, meta, play);
+}
+
+function secondChanceElements() {
+  return {
+    overlay: document.getElementById('secondChance'),
+    close: document.getElementById('secondChanceClose'),
+    progress: document.getElementById('secondChanceProgress'),
+    card: document.getElementById('secondChanceCard'),
+    art: document.getElementById('secondChanceArt'),
+    title: document.getElementById('secondChanceTrackTitle'),
+    artist: document.getElementById('secondChanceTrackArtist'),
+    context: document.getElementById('secondChanceTrackContext'),
+    keepStamp: document.getElementById('secondChanceKeepStamp'),
+    deleteStamp: document.getElementById('secondChanceDeleteStamp'),
+    play: document.getElementById('secondChancePlay'),
+    trackProgress: document.getElementById('secondChanceTrackProgress'),
+    progressFill: document.getElementById('secondChanceTrackProgressFill'),
+    complete: document.getElementById('secondChanceComplete'),
+    summary: document.getElementById('secondChanceSummary'),
+    hint: document.getElementById('secondChanceHint'),
+    actions: document.getElementById('secondChanceActions'),
+    keep: document.getElementById('secondChanceKeep'),
+    delete: document.getElementById('secondChanceDelete'),
+    done: document.getElementById('secondChanceDone'),
+  };
+}
+
+function setSecondChanceBusy(busy) {
+  const elements = secondChanceElements();
+  if (elements.keep) elements.keep.disabled = busy;
+  if (elements.delete) elements.delete.disabled = busy;
+  if (elements.play) elements.play.disabled = busy;
+  if (elements.card) elements.card.classList.toggle('busy', busy);
+}
+
+function updateSecondChancePlayback() {
+  const elements = secondChanceElements();
+  const session = secondChanceSession;
+  const playing = Boolean(session && session.currentId === state.currentId && !audio.paused);
+  if (elements.play) {
+    elements.play.classList.toggle('playing', playing);
+    elements.play.setAttribute('aria-label', playing ? t('pause') : t('play'));
+  }
+  if (elements.trackProgress && elements.progressFill) {
+    const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    const position = session && session.currentId === state.currentId ? Number(audio.currentTime) || 0 : 0;
+    const ratio = duration ? Math.min(1, Math.max(0, position / duration)) : 0;
+    elements.progressFill.style.width = `${ratio * 100}%`;
+    elements.trackProgress.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+  }
+}
+
+function renderSecondChanceCurrent() {
+  const session = secondChanceSession;
+  const elements = secondChanceElements();
+  if (!session || !elements.overlay) return;
+  const track = session.currentId ? getTrack(session.currentId) : null;
+  const hasTrack = Boolean(track);
+  const complete = !hasTrack;
+  elements.card.hidden = complete;
+  elements.complete.hidden = !complete;
+  elements.actions.hidden = complete;
+  elements.done.hidden = !complete;
+  elements.hint.hidden = complete;
+  if (complete) {
+    elements.progress.textContent = IS_RU ? 'Подборка завершена' : 'Review complete';
+    elements.summary.textContent = IS_RU
+      ? `Оставлено: ${session.keptCount} · Удалено: ${session.deletedCount}`
+      : `Kept: ${session.keptCount} · Deleted: ${session.deletedCount}`;
+    return;
+  }
+
+  session.currentId = track.id;
+  elements.progress.textContent = IS_RU
+    ? `Песня ${session.total - session.queue.length + 1} из ${session.total} · осталось ${session.queue.length}`
+    : `Track ${session.total - session.queue.length + 1} of ${session.total} · ${session.queue.length} left`;
+  elements.title.textContent = track.title || track.name || t('noTitle');
+  elements.artist.textContent = track.artist || t('artistLabel');
+  applyArt(elements.art, track);
+  const entry = listeningStats[track.id];
+  if (!entry || (!entry.playCount && !entry.listenMs)) {
+    elements.context.textContent = IS_RU ? 'Ещё не слушали' : 'Not listened yet';
+  } else if (!entry.playCount) {
+    elements.context.textContent = IS_RU ? 'Почти не слушали' : 'Barely listened';
+  } else {
+    elements.context.textContent = IS_RU
+      ? `Прослушиваний: ${entry.playCount} · ${formatDurationStats(entry.listenMs / 1000)}`
+      : `Plays: ${entry.playCount} · ${formatDurationStats(entry.listenMs / 1000)}`;
+  }
+  elements.card.classList.remove('dragging', 'fly-left', 'fly-right', 'busy');
+  elements.card.style.setProperty('--card-dx', '0px');
+  elements.card.style.setProperty('--card-rotation', '0deg');
+  elements.keepStamp.style.opacity = '0';
+  elements.deleteStamp.style.opacity = '0';
+  elements.progressFill.style.width = '0%';
+  elements.actions.querySelectorAll('button').forEach((button) => { button.disabled = false; });
+  updateSecondChancePlayback();
+}
+
+async function openSecondChance() {
+  if (!listeningStatsApi || !state.tracks.length || secondChanceSession) return;
+  const elements = secondChanceElements();
+  if (!elements.overlay) return;
+  secondChanceOpener = document.activeElement;
+  const queue = listeningStatsApi.rankSecondChance(state.tracks, listeningStats).map((track) => track.id);
+  secondChanceSession = {
+    queue,
+    total: queue.length,
+    keptCount: 0,
+    deletedCount: 0,
+    currentId: queue[0] || null,
+    busy: false,
+    closed: false,
+  };
+  elements.overlay.hidden = false;
+  document.body.classList.add('sc-open');
+  renderSecondChanceCurrent();
+  pushNativeBack('second-chance', closeSecondChance);
+  requestAnimationFrame(() => elements.close.focus());
+  if (secondChanceSession.currentId) {
+    state.queue = [secondChanceSession.currentId];
+    void playById(secondChanceSession.currentId, { autoplay: true });
+  }
+}
+
+function closeSecondChance() {
+  const elements = secondChanceElements();
+  const session = secondChanceSession;
+  if (!session) return;
+  session.closed = true;
+  secondChanceSession = null;
+  removeNativeBack('second-chance');
+  if (elements.overlay) elements.overlay.hidden = true;
+  document.body.classList.remove('sc-open');
+  if (state.currentId && getTrack(state.currentId)) buildQueue(state.currentId);
+  else state.queue = [];
+  const focusTarget = secondChanceOpener;
+  secondChanceOpener = null;
+  if (focusTarget && typeof focusTarget.focus === 'function' && focusTarget.isConnected) focusTarget.focus();
+}
+
+function advanceSecondChance(session) {
+  if (secondChanceSession !== session || session.closed) return;
+  session.queue.shift();
+  session.currentId = session.queue[0] || null;
+  setSecondChanceBusy(false);
+  renderSecondChanceCurrent();
+  if (session.currentId) {
+    state.queue = [session.currentId];
+    void playById(session.currentId, { autoplay: true });
+  }
+}
+
+async function decideSecondChance(decision, { swipe = false } = {}) {
+  const session = secondChanceSession;
+  const elements = secondChanceElements();
+  if (!session || session.busy || !session.currentId) return;
+  const trackId = session.currentId;
+  const action = decision === 'keep' ? 'keep' : decision === 'delete' ? 'delete' : null;
+  if (!action) return;
+  session.busy = true;
+  setSecondChanceBusy(true);
+
+  if (swipe) {
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion) {
+      elements.card.classList.add(action === 'keep' ? 'fly-right' : 'fly-left');
+      await new Promise((resolve) => window.setTimeout(resolve, 225));
+    }
+  }
+
+  if (action === 'keep') {
+    listeningStats = listeningStatsApi.markReviewed(listeningStats, trackId, Date.now());
+    persistListeningStats();
+    session.keptCount += 1;
+    renderHomeLocalSections();
+  } else {
+    const removed = await removeTrack(trackId, { skipConfirm: true });
+    if (!removed) {
+      session.busy = false;
+      setSecondChanceBusy(false);
+      elements.card.classList.remove('fly-left', 'fly-right');
+      elements.card.style.setProperty('--card-dx', '0px');
+      elements.card.style.setProperty('--card-rotation', '0deg');
+      elements.deleteStamp.style.opacity = '0';
+      showToast(t('removeError'));
+      return;
+    }
+    session.deletedCount += 1;
+  }
+
+  session.busy = false;
+  if (secondChanceSession === session && !session.closed) advanceSecondChance(session);
+}
+
+function bindSecondChanceCard() {
+  const elements = secondChanceElements();
+  const card = elements.card;
+  if (!card) return;
+  let gesture = null;
+  card.addEventListener('pointerdown', (event) => {
+    if (!secondChanceSession || secondChanceSession.busy || event.target.closest('button')) return;
+    gesture = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, horizontal: false };
+    card.setPointerCapture(event.pointerId);
+  });
+  card.addEventListener('pointermove', (event) => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = event.clientX - gesture.startX;
+    const dy = event.clientY - gesture.startY;
+    if (!gesture.horizontal) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx)) { gesture = null; return; }
+      gesture.horizontal = true;
+      card.classList.add('dragging');
+    }
+    event.preventDefault();
+    gesture.dx = dx;
+    const limit = Math.max(1, card.getBoundingClientRect().width * 0.45);
+    card.style.setProperty('--card-dx', `${dx}px`);
+    card.style.setProperty('--card-rotation', `${Math.max(-15, Math.min(15, dx / 22))}deg`);
+    elements.keepStamp.style.opacity = String(Math.min(1, Math.max(0, dx / limit)));
+    elements.deleteStamp.style.opacity = String(Math.min(1, Math.max(0, -dx / limit)));
+  });
+  const finish = (event) => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = gesture.dx;
+    const horizontal = gesture.horizontal;
+    gesture = null;
+    card.classList.remove('dragging');
+    if (horizontal) {
+      const threshold = Math.min(112, Math.max(76, card.getBoundingClientRect().width * 0.26));
+      const decision = listeningStatsApi.resolveSwipe(dx, threshold);
+      if (decision) {
+        void decideSecondChance(decision, { swipe: true });
+        return;
+      }
+    }
+    card.style.setProperty('--card-dx', '0px');
+    card.style.setProperty('--card-rotation', '0deg');
+    elements.keepStamp.style.opacity = '0';
+    elements.deleteStamp.style.opacity = '0';
+  };
+  card.addEventListener('pointerup', finish);
+  const cancelGesture = (event) => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gesture = null;
+    card.classList.remove('dragging');
+    card.style.setProperty('--card-dx', '0px');
+    card.style.setProperty('--card-rotation', '0deg');
+    elements.keepStamp.style.opacity = '0';
+    elements.deleteStamp.style.opacity = '0';
+  };
+  card.addEventListener('pointercancel', cancelGesture);
+  card.addEventListener('lostpointercapture', cancelGesture);
+}
+
+/* ================= Рекомендации на главной ================= */
+
+const homeTabEl = document.getElementById('homeTab');
+const homePageEl = document.getElementById('homePage');
+const homeFeedEl = document.getElementById('homeFeed');
+const homeStateEl = document.getElementById('homeState');
+const homeNoticeEl = document.getElementById('homeNotice');
+const homeRefreshBtnEl = document.getElementById('homeRefreshBtn');
+
+const homeRecommendationsState = {
+  feed: null,
+  loading: false,
+  requestId: 0,
+  controller: null,
+  addingIds: new Set(),
+  playingIds: new Set(),
+  renderedTracks: [],
+};
+
+function getHomeRecommendationsApi() {
+  return globalThis.NoipaRecommendations || null;
+}
+
+function getHomeCacheStorage() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function isHomeTabActive() {
+  return Boolean(homeTabEl && homePageEl && !homeTabEl.hidden);
+}
+
+function isFreshHomeFeed(feed, api) {
+  if (!feed || !api) return false;
+  const timestamp = Number(feed.generatedAt);
+  if (!Number.isFinite(timestamp)) return false;
+  const now = Date.now();
+  const ttl = Number(api.CACHE_TTL_MS) || 24 * 60 * 60 * 1000;
+  return timestamp <= now + 5 * 60 * 1000 && now - timestamp <= ttl;
+}
+
+function setHomeRefreshBusy(busy) {
+  const active = Boolean(busy);
+  if (homeRefreshBtnEl) {
+    homeRefreshBtnEl.disabled = active;
+    homeRefreshBtnEl.classList.toggle('loading', active);
+    homeRefreshBtnEl.setAttribute('aria-busy', active ? 'true' : 'false');
+  }
+  if (homePageEl) homePageEl.setAttribute('aria-busy', active ? 'true' : 'false');
+}
+
+function setHomeNotice(message, isError = false) {
+  if (!homeNoticeEl) return;
+  homeNoticeEl.hidden = !message;
+  homeNoticeEl.classList.toggle('error', Boolean(isError));
+  homeNoticeEl.textContent = message || '';
+}
+
+function renderHomeState({ title, text, actionLabel, onAction }) {
+  if (!homeFeedEl || !homeStateEl) return;
+  homeRecommendationsState.renderedTracks = [];
+  homeFeedEl.replaceChildren();
+  homeFeedEl.hidden = true;
+  homeStateEl.replaceChildren();
+  homeStateEl.hidden = false;
+
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  const paragraph = document.createElement('p');
+  paragraph.textContent = text;
+  homeStateEl.append(heading, paragraph);
+
+  if (actionLabel && typeof onAction === 'function') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'primary-btn home-state-btn';
+    button.textContent = actionLabel;
+    button.addEventListener('click', onAction);
+    homeStateEl.appendChild(button);
+  }
+}
+
+function renderHomeLoadingSkeleton() {
+  if (!homeFeedEl || !homeStateEl) return;
+  homeRecommendationsState.renderedTracks = [];
+  setHomeNotice('');
+  homeStateEl.replaceChildren();
+  homeStateEl.hidden = true;
+  homeFeedEl.hidden = false;
+  homeFeedEl.setAttribute('aria-busy', 'true');
+
+  const fragment = document.createDocumentFragment();
+  for (let shelfIndex = 0; shelfIndex < 2; shelfIndex += 1) {
+    const section = document.createElement('section');
+    section.className = 'home-shelf home-skeleton';
+    section.setAttribute('aria-hidden', 'true');
+
+    const heading = document.createElement('div');
+    heading.className = 'home-skeleton-block home-skeleton-heading';
+
+    const trackRow = document.createElement('div');
+    trackRow.className = 'home-shelf-track';
+    for (let cardIndex = 0; cardIndex < 3; cardIndex += 1) {
+      const card = document.createElement('div');
+      card.className = 'home-card';
+      const art = document.createElement('div');
+      art.className = 'home-card-art home-skeleton-block';
+      const lineOne = document.createElement('div');
+      lineOne.className = 'home-skeleton-block home-skeleton-line';
+      const lineTwo = document.createElement('div');
+      lineTwo.className = 'home-skeleton-block home-skeleton-line short';
+      card.append(art, lineOne, lineTwo);
+      trackRow.appendChild(card);
+    }
+    section.append(heading, trackRow);
+    fragment.appendChild(section);
+  }
+  homeFeedEl.replaceChildren(fragment);
+  setHomeRefreshBusy(true);
+}
+
+function renderHomeRefreshInPlace() {
+  if (!homeFeedEl || !homeStateEl) return false;
+  if (homeFeedEl.hidden || homeStateEl.hidden === false || !homeFeedEl.childNodes.length) return false;
+  setHomeNotice(IS_RU ? 'Обновляем подборку…' : 'Refreshing your selection…');
+  homeFeedEl.setAttribute('aria-busy', 'true');
+  setHomeRefreshBusy(true);
+  return true;
+}
+
+function createHomeRecommendationCard(track, trackIndex) {
+  const api = getHomeRecommendationsApi();
+  const card = document.createElement('article');
+  card.className = 'home-card';
+  card.setAttribute('role', 'listitem');
+
+  const art = document.createElement('div');
+  art.className = 'home-card-art';
+  if (api && typeof api.safeImageUrl === 'function') {
+    const imageUrl = api.safeImageUrl(track.image || track.thumbnail);
+    if (imageUrl) {
+      const image = document.createElement('img');
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.alt = '';
+      image.referrerPolicy = 'no-referrer';
+      image.src = imageUrl;
+      image.addEventListener('error', () => image.remove(), { once: true });
+      art.appendChild(image);
+    }
+  } else if (track.image) {
+    const image = document.createElement('img');
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.alt = '';
+    image.referrerPolicy = 'no-referrer';
+    image.src = track.image;
+    image.addEventListener('error', () => image.remove(), { once: true });
+    art.appendChild(image);
+  }
+
+  const title = document.createElement('div');
+  title.className = 'home-card-title';
+  title.textContent = track.title;
+  title.title = track.title;
+
+  const artist = document.createElement('div');
+  artist.className = 'home-card-artist';
+  artist.textContent = track.artist;
+  artist.title = track.artist;
+
+  const metaParts = [];
+  if (track.version) metaParts.push(track.version);
+  const quality = Number(track.qualityKbps) || Number(track.bitrate) || 0;
+  if (quality > 0) metaParts.push(`${quality} kbps`);
+  const duration = Number(track.duration) || 0;
+  if (duration > 0) metaParts.push(formatTime(duration));
+
+  const actions = document.createElement('div');
+  actions.className = 'home-card-actions';
+
+  const playButton = document.createElement('button');
+  playButton.type = 'button';
+  playButton.className = 'home-card-btn primary';
+  playButton.textContent = IS_RU ? 'Слушать' : 'Play';
+  playButton.setAttribute('aria-label', IS_RU ? `Слушать ${track.title}` : `Play ${track.title}`);
+  playButton.dataset.homeAction = 'play';
+  playButton.dataset.trackIndex = String(trackIndex);
+
+  const addButton = document.createElement('button');
+  addButton.type = 'button';
+  addButton.className = 'home-card-btn secondary';
+  if (homeRecommendationsState.addingIds.has(track.id)) {
+    addButton.disabled = true;
+    addButton.textContent = '…';
+  } else {
+    addButton.textContent = IS_RU ? 'В медиатеку' : 'Add';
+  }
+  addButton.setAttribute('aria-label', IS_RU ? `Добавить ${track.title} в медиатеку` : `Add ${track.title} to library`);
+  addButton.dataset.homeAction = 'add';
+  addButton.dataset.trackIndex = String(trackIndex);
+  actions.append(playButton, addButton);
+
+  card.append(art, title, artist);
+  if (metaParts.length) {
+    const meta = document.createElement('div');
+    meta.className = 'home-card-meta';
+    meta.textContent = metaParts.join(' · ');
+    card.appendChild(meta);
+  }
+  card.appendChild(actions);
+  return card;
+}
+
+function renderHomeRecommendationsFeed(feed, options = {}) {
+  if (!feed || !Array.isArray(feed.shelves) || !feed.shelves.length) {
+    renderHomeNoResults(false);
+    return;
+  }
+  if (!homeFeedEl || !homeStateEl) return;
+
+  homeStateEl.replaceChildren();
+  homeStateEl.hidden = true;
+  homeFeedEl.hidden = false;
+  homeFeedEl.removeAttribute('aria-busy');
+
+  const fragment = document.createDocumentFragment();
+  const renderedTracks = [];
+  const seenShelfSignatures = new Set();
+  for (const shelf of feed.shelves) {
+    if (!shelf || !Array.isArray(shelf.tracks) || !shelf.tracks.length) continue;
+    const signature = shelf.tracks.map((track) => `${track.id || ''}:::${track.artist || ''}:::${track.title || ''}`).join('|');
+    if (seenShelfSignatures.has(signature)) continue;
+    seenShelfSignatures.add(signature);
+    const section = document.createElement('section');
+    section.className = 'home-shelf';
+    section.dataset.shelfKind = shelf.kind;
+    section.dataset.shelfId = shelf.id;
+
+    const header = document.createElement('div');
+    header.className = 'home-shelf-head';
+    const heading = document.createElement('h3');
+    heading.textContent = IS_RU ? shelf.title : (shelf.titleEn || shelf.title);
+    const sub = document.createElement('span');
+    sub.className = 'home-shelf-sub';
+    sub.textContent = IS_RU
+      ? `${shelf.tracks.length} · HitmoX`
+      : `${shelf.tracks.length} · HitmoX`;
+    header.append(heading, sub);
+
+    const trackRow = document.createElement('div');
+    trackRow.className = 'home-shelf-track';
+    trackRow.setAttribute('role', 'list');
+    trackRow.setAttribute('aria-label', heading.textContent);
+    for (const track of shelf.tracks) {
+      const trackIndex = renderedTracks.push(track) - 1;
+      trackRow.appendChild(createHomeRecommendationCard(track, trackIndex));
+    }
+    section.append(header, trackRow);
+    fragment.appendChild(section);
+  }
+
+  if (!fragment.childNodes.length) {
+    renderHomeNoResults(false);
+    return;
+  }
+  homeFeedEl.replaceChildren(fragment);
+  homeRecommendationsState.renderedTracks = renderedTracks;
+  if (typeof options.warning === 'string' && options.warning) {
+    setHomeNotice(options.warning, true);
+  } else if (feed.partial) {
+    setHomeNotice('Не все запросы HitmoX ответили — показана доступная часть рекомендаций.', false);
+  } else {
+    setHomeNotice('');
+  }
+  setHomeRefreshBusy(false);
+}
+
+function renderHomeEmptyLibrary() {
+  setHomeRefreshBusy(false);
+  setHomeNotice('');
+  renderHomeState({
+    title: IS_RU ? 'Пока нет треков для подбора' : 'No tracks to build recommendations yet',
+    text: IS_RU
+      ? 'Добавьте музыку в медиатеку — и здесь появятся рекомендации треков HitmoX.'
+      : 'Add music to your library and HitmoX recommendations will appear here.',
+    actionLabel: IS_RU ? 'Перейти в медиатеку' : 'Open library',
+    onAction: () => setActiveTab('library'),
+  });
+}
+
+function renderHomeNoSeeds() {
+  setHomeRefreshBusy(false);
+  setHomeNotice('');
+  renderHomeState({
+    title: IS_RU ? 'Недостаточно названий для подбора' : 'Not enough track info to recommend',
+    text: IS_RU
+      ? 'Добавьте в медиатеку треки с названием и исполнителем — по ним мы соберём подборку HitmoX.'
+      : 'Add tracks with a title and artist so we can build a HitmoX selection.',
+    actionLabel: IS_RU ? 'Открыть медиатеку' : 'Open library',
+    onAction: () => setActiveTab('library'),
+  });
+}
+
+function retryHomeRecommendations() {
+  void loadHomeRecommendations({ force: true });
+}
+
+function renderHomeError() {
+  setHomeRefreshBusy(false);
+  setHomeNotice('');
+  renderHomeState({
+    title: IS_RU ? 'Не удалось загрузить рекомендации' : 'Could not load recommendations',
+    text: IS_RU
+      ? 'Проверьте подключение к интернету и попробуйте ещё раз. HitmoX мог временно не ответить.'
+      : 'Check your internet connection and try again. HitmoX may be temporarily unavailable.',
+    actionLabel: IS_RU ? 'Повторить' : 'Retry',
+    onAction: retryHomeRecommendations,
+  });
+}
+
+function renderHomeNoResults(failed, allSaved = false) {
+  setHomeRefreshBusy(false);
+  setHomeNotice('');
+  if (allSaved) {
+    renderHomeState({
+      title: IS_RU ? 'Все рекомендации уже в медиатеке' : 'All recommendations are in your library',
+      text: IS_RU
+        ? 'Обновите подборку, чтобы найти новые треки HitmoX.'
+        : 'Refresh the selection to find new HitmoX tracks.',
+      actionLabel: IS_RU ? 'Обновить' : 'Refresh',
+      onAction: retryHomeRecommendations,
+    });
+    return;
+  }
+  renderHomeState({
+    title: IS_RU ? (failed ? 'Не удалось загрузить рекомендации' : 'Пока ничего не нашли') : (failed ? 'Could not load recommendations' : 'Nothing found yet'),
+    text: IS_RU
+      ? (failed
+        ? 'HitmoX не вернул подходящих треков. Попробуйте повторить запрос позже.'
+        : 'HitmoX не вернул новых подходящих треков. Попробуйте обновить подборку.')
+      : (failed
+        ? 'HitmoX did not return suitable tracks. Try again a bit later.'
+        : 'HitmoX returned no new matching tracks. Try refreshing the selection.'),
+    actionLabel: IS_RU ? 'Повторить' : 'Retry',
+    onAction: retryHomeRecommendations,
+  });
+}
+
+async function playHomeRecommendation(track, button) {
+  if (!track || homeRecommendationsState.playingIds.has(track.id)) return;
+  homeRecommendationsState.playingIds.add(track.id);
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = '…';
+  try {
+    const ok = await playUniTrack(track, { silent: true });
+    if (!ok) showToast(IS_RU ? 'Не удалось включить трек' : 'Could not play track', 3500);
+  } catch (error) {
+    console.warn('Не удалось включить рекомендованный трек', error);
+    showToast(IS_RU ? 'Не удалось включить трек' : 'Could not play track', 3500);
+  } finally {
+    homeRecommendationsState.playingIds.delete(track.id);
+    if (button.isConnected) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = originalLabel;
+    }
+  }
+}
+
+async function addHomeRecommendation(track, button) {
+  if (!track || homeRecommendationsState.addingIds.has(track.id)) return;
+  homeRecommendationsState.addingIds.add(track.id);
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = '…';
+  let status = 'error';
+  try {
+    status = await downloadUniTrack(track, button, { silent: true });
+    if (status === 'saved') {
+      showToast(IS_RU ? 'Добавлено в медиатеку' : 'Added to library');
+      syncHomeRecommendationsWithLibrary();
+    } else if (status === 'direct') {
+      showToast(IS_RU ? 'Скачивание началось в браузере' : 'Download started in your browser', 3000);
+    } else if (status === 'unavailable') {
+      showToast(IS_RU ? 'Этот трек сейчас недоступен для скачивания' : 'This track is currently unavailable for download', 3500);
+    } else if (status === 'busy') {
+      showToast(IS_RU ? 'Этот трек уже скачивается' : 'This track is already downloading', 2800);
+    } else if (status === 'error') {
+      showToast(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 3500);
+    }
+  } catch (error) {
+    console.warn('Не удалось добавить рекомендованный трек', error);
+    showToast(IS_RU ? 'Не удалось скачать трек' : 'Could not download track', 3500);
+  } finally {
+    homeRecommendationsState.addingIds.delete(track.id);
+    if (button.isConnected) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = originalLabel;
+    }
+  }
+}
+
+function enterHomeRecommendations() {
+  if (!isHomeTabActive()) return;
+  const api = getHomeRecommendationsApi();
+  if (!api) {
+    renderHomeError();
+    return;
+  }
+  if (!Array.isArray(state.tracks) || !state.tracks.length) {
+    homeRecommendationsState.feed = null;
+    renderHomeEmptyLibrary();
+    return;
+  }
+  if (homeRecommendationsState.loading) return;
+
+  const storage = getHomeCacheStorage();
+  const cached = api.readCache(storage, state.tracks, Date.now());
+  if (cached && api.filterFeed(cached, state.tracks)) {
+    homeRecommendationsState.feed = cached;
+    renderHomeRecommendationsFeed(api.filterFeed(cached, state.tracks));
+    return;
+  }
+
+  if (homeRecommendationsState.feed && isFreshHomeFeed(homeRecommendationsState.feed, api)) {
+    const filtered = api.filterFeed(homeRecommendationsState.feed, state.tracks);
+    if (filtered) {
+      renderHomeRecommendationsFeed(filtered);
+      return;
+    }
+  }
+  void loadHomeRecommendations();
+}
+
+function leaveHomeRecommendations() {
+  if (homeRecommendationsState.controller) {
+    homeRecommendationsState.requestId += 1;
+    homeRecommendationsState.controller.abort();
+    homeRecommendationsState.controller = null;
+  }
+  homeRecommendationsState.loading = false;
+  setHomeRefreshBusy(false);
+}
+
+async function loadHomeRecommendations(options = {}) {
+  const force = Boolean(options && options.force);
+  if (!isHomeTabActive()) return;
+  const api = getHomeRecommendationsApi();
+  if (!api) {
+    renderHomeError();
+    return;
+  }
+  if (!Array.isArray(state.tracks) || !state.tracks.length) {
+    homeRecommendationsState.feed = null;
+    renderHomeEmptyLibrary();
+    return;
+  }
+  if (homeRecommendationsState.loading && !force) return;
+
+  if (homeRecommendationsState.controller) homeRecommendationsState.controller.abort();
+  const requestId = ++homeRecommendationsState.requestId;
+  const controller = new AbortController();
+  homeRecommendationsState.controller = controller;
+  homeRecommendationsState.loading = true;
+
+  const tracksSnapshot = state.tracks.slice();
+  const profile = api.buildLibraryProfile(tracksSnapshot, { now: Date.now() });
+  const seeds = api.buildSeedQueries(profile, api.MAX_SEED_QUERIES);
+  if (!seeds.length) {
+    if (requestId === homeRecommendationsState.requestId) {
+      homeRecommendationsState.loading = false;
+      homeRecommendationsState.controller = null;
+      renderHomeNoSeeds();
+    }
+    return;
+  }
+
+  if (!(force && renderHomeRefreshInPlace())) renderHomeLoadingSkeleton();
+  const storage = getHomeCacheStorage();
+
+  try {
+    const batches = await api.runSeedQueries(
+      seeds,
+      (query, _seed, signal) => searchHitmoX(query, 1, signal),
+      { concurrency: api.MAX_CONCURRENCY, signal: controller.signal },
+    );
+    if (requestId !== homeRecommendationsState.requestId || controller.signal.aborted || !isHomeTabActive()) return;
+
+    const feed = api.buildFeed(tracksSnapshot, batches, { now: Date.now() });
+    if (!feed.shelves.length) {
+      const previous = feed.failedQueries > 0 && homeRecommendationsState.feed
+        ? api.filterFeed(homeRecommendationsState.feed, state.tracks)
+        : null;
+      if (previous && isFreshHomeFeed(homeRecommendationsState.feed, api)) {
+        renderHomeRecommendationsFeed(previous, {
+          warning: 'Не удалось обновить рекомендации — показана прошлая подборка.',
+        });
+        if (force) showToast(IS_RU ? 'Не удалось обновить рекомендации' : 'Could not refresh recommendations', 3200);
+        return;
+      }
+      homeRecommendationsState.feed = null;
+      if (feed.failedQueries === 0) api.clearCache(storage);
+      renderHomeNoResults(feed.failedQueries > 0);
+      return;
+    }
+
+    homeRecommendationsState.feed = feed;
+    api.writeCache(storage, feed);
+    const displayed = api.filterFeed(feed, state.tracks);
+    if (displayed) renderHomeRecommendationsFeed(displayed);
+    else renderHomeNoResults(false, true);
+  } catch (error) {
+    if (controller.signal.aborted || requestId !== homeRecommendationsState.requestId) return;
+    if (!isHomeTabActive()) return;
+    const previous = homeRecommendationsState.feed
+      ? api.filterFeed(homeRecommendationsState.feed, state.tracks)
+      : null;
+    if (previous && isFreshHomeFeed(homeRecommendationsState.feed, api)) {
+      renderHomeRecommendationsFeed(previous, {
+        warning: 'Не удалось обновить рекомендации — показана прошлая подборка.',
+      });
+      if (force) showToast(IS_RU ? 'Не удалось обновить рекомендации' : 'Could not refresh recommendations', 3200);
+    } else {
+      renderHomeError();
+    }
+  } finally {
+    if (requestId === homeRecommendationsState.requestId) {
+      homeRecommendationsState.loading = false;
+      if (homeRecommendationsState.controller === controller) homeRecommendationsState.controller = null;
+      setHomeRefreshBusy(false);
+    }
+  }
+}
+
+function syncHomeRecommendationsWithLibrary() {
+  const api = getHomeRecommendationsApi();
+  if (!api || !homePageEl) return;
+  const tracks = Array.isArray(state.tracks) ? state.tracks : [];
+
+  if (!tracks.length) {
+    if (homeRecommendationsState.controller) {
+      homeRecommendationsState.requestId += 1;
+      homeRecommendationsState.controller.abort();
+      homeRecommendationsState.controller = null;
+    }
+    homeRecommendationsState.loading = false;
+    homeRecommendationsState.feed = null;
+    if (isHomeTabActive()) renderHomeEmptyLibrary();
+    return;
+  }
+
+  if (!homeRecommendationsState.feed || homeRecommendationsState.loading || !isHomeTabActive()) return;
+  const filtered = api.filterFeed(homeRecommendationsState.feed, tracks);
+  if (filtered) renderHomeRecommendationsFeed(filtered);
+  else renderHomeNoResults(false, true);
+}
+
 /* ================= Запуск ================= */
 
 function restoreModes() {
@@ -6534,6 +7718,7 @@ async function init() {
         objectURL = URL.createObjectURL(blob);
         audio.src = objectURL;
         loadedTrackId = lastTrack.id;
+        setLocalPlaybackIdentity(lastTrack.id);
       }
     } catch (error) {
       console.error('Не удалось подготовить последнюю песню', error);
